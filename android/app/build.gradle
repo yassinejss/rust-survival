@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.rustsurvival.game'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.rustsurvival.game"
+        minSdk 28
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        prefab true
+    }
+
+    sourceSets {
+        main {
+            // Bevy reads game assets from the APK's assets folder.
+            assets.srcDirs = ['../../assets']
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core:1.12.0'
+    // Java half of GameActivity. The native half is compiled into the Rust
+    // library by the android-activity crate that Bevy uses.
+    implementation 'androidx.games:games-activity:2.0.2'
+}
