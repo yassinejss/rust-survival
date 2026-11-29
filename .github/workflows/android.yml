@@ -17,7 +17,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: armv7-linux-androideabi
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -46,6 +46,7 @@ jobs:
           LICENSE_STATUS=${PIPESTATUS[1]}
           set -o pipefail
           if [ "$LICENSE_STATUS" -ne 0 ]; then exit "$LICENSE_STATUS"; fi
+
           "$SDKMANAGER" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
