@@ -9,26 +9,46 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Install Android platform, build-tools and NDK
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
 
-      - uses: gradle/actions/setup-gradle@v4
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.3.11579264"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
 
@@ -47,7 +67,7 @@ jobs:
           path: dist/RustSurvival-debug.apk
           if-no-files-found: error
 
-      - name: Upload Cargo.lock (commit it to pin dependency versions)
+      - name: Upload Cargo.lock
         uses: actions/upload-artifact@v4
         with:
           name: Cargo.lock
