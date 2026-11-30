@@ -6,14 +6,17 @@ pub mod terrain;
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::settings::GameSettings;
 use chunk::{build_chunk_mesh, CHUNK_SIZE};
 
-/// Chunks generated per frame once the world is already populated.
+/// Finished chunk meshes uploaded per frame once the world is already populated.
 const MAX_CHUNKS_PER_FRAME: usize = 2;
-/// Chunks generated in the first frame so the player does not start in the void.
+/// Finished chunk meshes uploaded per frame while the world is still empty.
 const INITIAL_CHUNK_BURST: usize = 16;
+/// Chunk meshes being generated on background threads at the same time.
+const MAX_IN_FLIGHT: usize = 6;
 const WATER_SIZE: f32 = 6000.0;
 
 /// Marks the entity (the player camera) around which chunks are streamed.
@@ -36,6 +39,12 @@ pub struct LoadedChunks {
     pub map: HashMap<IVec2, Entity>,
 }
 
+/// Chunk meshes that are being generated off the main thread.
+#[derive(Resource, Default)]
+struct PendingChunks {
+    tasks: HashMap<IVec2, Task<Mesh>>,
+}
+
 pub fn fog_range(view_distance_chunks: i32) -> (f32, f32) {
     let view = view_distance_chunks as f32 * CHUNK_SIZE;
     (view * 0.5, view * 0.95)
@@ -46,8 +55,12 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LoadedChunks>()
+            .init_resource::<PendingChunks>()
             .add_systems(Startup, setup_world)
-            .add_systems(Update, (stream_chunks, follow_water, update_fog));
+            .add_systems(
+                Update,
+                ((stream_chunks, collect_chunks).chain(), follow_water, update_fog),
+            );
     }
 }
 
@@ -94,8 +107,7 @@ fn setup_world(
 fn stream_chunks(
     mut commands: Commands,
     mut loaded: ResMut<LoadedChunks>,
-    material: Res<TerrainMaterial>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    mut pending: ResMut<PendingChunks>,
     settings: Res<GameSettings>,
     viewer: Query<&Transform, With<ChunkViewer>>,
 ) {
@@ -108,41 +120,76 @@ fn stream_chunks(
     );
     let radius = settings.view_distance_chunks;
 
-    // Unload chunks that left the (slightly padded) view radius.
-    let too_far: Vec<IVec2> = loaded
-        .map
-        .keys()
-        .filter(|c| (**c - center).as_vec2().length() > radius as f32 + 1.5)
-        .copied()
-        .collect();
-    for coord in too_far {
-        if let Some(entity) = loaded.map.remove(&coord) {
-            commands.entity(entity).despawn();
+    // Unload chunks that left the (slightly padded) view radius. Dropping a
+    // pending task cancels it.
+    let too_far = |c: &IVec2| (*c - center).as_vec2().length() > radius as f32 + 1.5;
+    loaded.map.retain(|coord, entity| {
+        if too_far(coord) {
+            commands.entity(*entity).despawn();
+            false
+        } else {
+            true
         }
-    }
+    });
+    pending.tasks.retain(|coord, _| !too_far(coord));
 
-    // Load missing chunks, nearest first, with a per-frame budget.
+    // Start generating missing chunks (nearest first) on background threads.
+    let room = MAX_IN_FLIGHT.saturating_sub(pending.tasks.len());
+    if room == 0 {
+        return;
+    }
     let mut wanted: Vec<IVec2> = Vec::new();
     for dz in -radius..=radius {
         for dx in -radius..=radius {
             let coord = center + IVec2::new(dx, dz);
-            if dx * dx + dz * dz <= radius * radius && !loaded.map.contains_key(&coord) {
+            if dx * dx + dz * dz <= radius * radius
+                && !loaded.map.contains_key(&coord)
+                && !pending.tasks.contains_key(&coord)
+            {
                 wanted.push(coord);
             }
         }
     }
     wanted.sort_by_key(|c| (*c - center).length_squared());
 
-    let budget = if loaded.map.is_empty() {
+    let pool = AsyncComputeTaskPool::get();
+    for coord in wanted.into_iter().take(room) {
+        let task = pool.spawn(async move { build_chunk_mesh(coord) });
+        pending.tasks.insert(coord, task);
+    }
+}
+
+/// Moves finished background meshes into the world, a few per frame so the
+/// GPU upload never causes a big frame-time spike.
+fn collect_chunks(
+    mut commands: Commands,
+    mut loaded: ResMut<LoadedChunks>,
+    mut pending: ResMut<PendingChunks>,
+    material: Res<TerrainMaterial>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let limit = if loaded.map.is_empty() {
         INITIAL_CHUNK_BURST
     } else {
         MAX_CHUNKS_PER_FRAME
     };
-    for coord in wanted.into_iter().take(budget) {
+
+    let mut finished: Vec<(IVec2, Mesh)> = Vec::new();
+    for (coord, task) in pending.tasks.iter_mut() {
+        if finished.len() >= limit {
+            break;
+        }
+        if let Some(mesh) = block_on(future::poll_once(task)) {
+            finished.push((*coord, mesh));
+        }
+    }
+
+    for (coord, mesh) in finished {
+        pending.tasks.remove(&coord);
         let entity = commands
             .spawn((
                 Chunk { coord },
-                Mesh3d(meshes.add(build_chunk_mesh(coord))),
+                Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material.0.clone()),
                 Transform::from_xyz(coord.x as f32 * CHUNK_SIZE, 0.0, coord.y as f32 * CHUNK_SIZE),
             ))

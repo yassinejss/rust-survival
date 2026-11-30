@@ -8,8 +8,11 @@
 //! - `ui`       HUD and touchscreen controls
 
 pub mod game;
+pub mod menu;
 pub mod player;
 pub mod settings;
+pub mod state;
+pub mod survival;
 pub mod ui;
 pub mod world;
 

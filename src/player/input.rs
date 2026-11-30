@@ -17,6 +17,10 @@ pub struct PlayerInput {
     pub jump: bool,
     pub sprint: bool,
     pub crouch: bool,
+    /// Gather from the tree/rock in front of the player.
+    pub interact: bool,
+    /// Eat one food item.
+    pub eat: bool,
 }
 
 pub fn clear_input(mut input: ResMut<PlayerInput>) {
@@ -66,4 +70,6 @@ pub fn desktop_input(
     input.jump |= keys.pressed(KeyCode::Space);
     input.sprint |= keys.pressed(KeyCode::ShiftLeft);
     input.crouch |= keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::KeyC);
+    input.interact |= keys.pressed(KeyCode::KeyE);
+    input.eat |= keys.pressed(KeyCode::KeyF);
 }

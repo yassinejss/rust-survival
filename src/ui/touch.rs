@@ -21,16 +21,26 @@ pub enum TouchButton {
     Jump,
     Crouch,
     Sprint,
+    Interact,
+    Eat,
 }
 
 impl TouchButton {
-    const ALL: [TouchButton; 3] = [TouchButton::Jump, TouchButton::Crouch, TouchButton::Sprint];
+    const ALL: [TouchButton; 5] = [
+        TouchButton::Jump,
+        TouchButton::Crouch,
+        TouchButton::Sprint,
+        TouchButton::Interact,
+        TouchButton::Eat,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             TouchButton::Jump => "JUMP",
             TouchButton::Crouch => "CROUCH",
             TouchButton::Sprint => "RUN",
+            TouchButton::Interact => "USE",
+            TouchButton::Eat => "EAT",
         }
     }
 }
@@ -56,6 +66,8 @@ pub fn button_rect(kind: TouchButton, width: f32, height: f32) -> Rect {
         TouchButton::Jump => Vec2::new(width - margin - size, height - margin - size),
         TouchButton::Sprint => Vec2::new(width - margin - 2.3 * size, height - margin - size),
         TouchButton::Crouch => Vec2::new(width - margin - size, height - margin - 2.3 * size),
+        TouchButton::Interact => Vec2::new(width - margin - size, height - margin - 3.6 * size),
+        TouchButton::Eat => Vec2::new(width - margin - 2.3 * size, height - margin - 2.3 * size),
     };
     Rect::from_corners(min, min + Vec2::splat(size))
 }
@@ -91,6 +103,8 @@ pub fn touch_input(
                 TouchButton::Jump => input.jump = true,
                 TouchButton::Crouch => input.crouch = true,
                 TouchButton::Sprint => input.sprint = true,
+                TouchButton::Interact => input.interact = true,
+                TouchButton::Eat => input.eat = true,
             }
         } else if start.x < width * 0.5 {
             if !joystick_taken {
@@ -192,6 +206,8 @@ pub fn layout_touch_ui(
             TouchButton::Jump => input.jump,
             TouchButton::Crouch => input.crouch,
             TouchButton::Sprint => input.sprint,
+            TouchButton::Interact => input.interact,
+            TouchButton::Eat => input.eat,
         };
         color.0 = Color::srgba(1.0, 1.0, 1.0, if pressed { 0.38 } else { 0.16 });
     }

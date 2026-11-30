@@ -7,6 +7,8 @@ use bevy::prelude::*;
 
 use crate::game::sky_color;
 use crate::settings::GameSettings;
+use crate::state::AppState;
+use crate::survival::Vitals;
 use crate::world::terrain::{self, SEA_LEVEL};
 use crate::world::{fog_range, ChunkViewer};
 use input::PlayerInput;
@@ -51,9 +53,19 @@ impl Plugin for PlayerPlugin {
             .configure_sets(Update, (PlayerSet::Input, PlayerSet::Movement).chain())
             .add_systems(Startup, spawn_player)
             .add_systems(PreUpdate, input::clear_input)
-            .add_systems(Update, player_movement.in_set(PlayerSet::Movement));
+            .add_systems(
+                Update,
+                player_movement
+                    .in_set(PlayerSet::Movement)
+                    .run_if(in_state(AppState::Playing)),
+            );
         #[cfg(not(target_os = "android"))]
-        app.add_systems(Update, input::desktop_input.in_set(PlayerSet::Input));
+        app.add_systems(
+            Update,
+            input::desktop_input
+                .in_set(PlayerSet::Input)
+                .run_if(in_state(AppState::Playing)),
+        );
     }
 }
 
@@ -107,6 +119,7 @@ fn player_movement(
     time: Res<Time>,
     input: Res<PlayerInput>,
     settings: Res<GameSettings>,
+    vitals: Res<Vitals>,
     mut query: Query<(&mut Transform, &mut Player)>,
 ) {
     let Ok((mut transform, mut p)) = query.single_mut() else {
@@ -127,7 +140,7 @@ fn player_movement(
     let right = Vec3::new(p.yaw.cos(), 0.0, -p.yaw.sin());
     let axis = input.move_axis.clamp_length_max(1.0);
     let crouching = input.crouch;
-    let sprinting = input.sprint && axis.y > 0.1 && !crouching;
+    let sprinting = input.sprint && axis.y > 0.1 && !crouching && vitals.stamina > 1.0;
 
     let here_ground = terrain::ground_height(p.feet.x, p.feet.z);
     let swimming_now = here_ground < SEA_LEVEL - SWIM_DEPTH;

@@ -9,8 +9,11 @@ use bevy::render::{
     },
 };
 
+use crate::menu::MenuPlugin;
 use crate::player::PlayerPlugin;
 use crate::settings::SettingsPlugin;
+use crate::state::AppState;
+use crate::survival::SurvivalPlugin;
 use crate::ui::UiPlugin;
 use crate::world::WorldPlugin;
 
@@ -61,10 +64,13 @@ pub fn run() {
                     ..default()
                 }),
         )
+        .init_state::<AppState>()
         .add_plugins((
             SettingsPlugin,
             WorldPlugin,
             PlayerPlugin,
+            SurvivalPlugin,
+            MenuPlugin,
             UiPlugin,
         ));
 

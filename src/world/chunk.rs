@@ -159,40 +159,108 @@ fn add_rock(data: &mut MeshData, base: Vec3, scale: f32, variation: f32) {
     );
 }
 
-/// Scatters trees and rocks over a chunk. Positions come from a hash of the
-/// *global* scatter-grid cell, so the result does not depend on load order.
-fn scatter_props(data: &mut MeshData, coord: IVec2, origin: Vec2) {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PropKind {
+    Tree,
+    Rock,
+}
+
+/// A tree or rock placed on the global scatter grid.
+#[derive(Clone, Copy, Debug)]
+pub struct Prop {
+    pub kind: PropKind,
+    /// World position at ground level.
+    pub pos: Vec3,
+    pub scale: f32,
+    pub variation: f32,
+    /// Global scatter-grid cell; unique per prop.
+    pub key: (i32, i32),
+}
+
+/// The prop (if any) in global scatter cell `(gi, gj)`. Purely a function of
+/// the cell, so chunk meshing and gameplay (gathering) always agree.
+pub fn prop_at(gi: i32, gj: i32) -> Option<Prop> {
     let cell = CHUNK_SIZE / SCATTER_GRID as f32;
+    let x = (gi as f32 + 0.15 + 0.7 * terrain::hash2(gi, gj, SEED + 32)) * cell;
+    let z = (gj as f32 + 0.15 + 0.7 * terrain::hash2(gi, gj, SEED + 33)) * cell;
+    let ground = terrain::ground_height(x, z);
+    let slope = terrain::slope_at(x, z);
+    let pos = Vec3::new(x, ground, z);
+
+    // Trees: mostly in forest zones, rare elsewhere.
+    let forest = terrain::forest_density(x, z);
+    let tree_chance = if forest > 0.52 { 0.75 } else { 0.04 };
+    if terrain::hash2(gi, gj, SEED + 31) < tree_chance
+        && ground > 3.0
+        && ground < 38.0
+        && slope < 0.6
+    {
+        return Some(Prop {
+            kind: PropKind::Tree,
+            pos,
+            scale: 0.8 + 0.6 * terrain::hash2(gi, gj, SEED + 34),
+            variation: terrain::hash2(gi, gj, SEED + 35),
+            key: (gi, gj),
+        });
+    }
+
+    // Rocks: anywhere above the waterline, more often on slopes.
+    let rock_chance = if slope > 0.35 { 0.25 } else { 0.04 };
+    if terrain::hash2(gi, gj, SEED + 41) < rock_chance && ground > 0.5 {
+        return Some(Prop {
+            kind: PropKind::Rock,
+            pos,
+            scale: 0.6 + 1.4 * terrain::hash2(gi, gj, SEED + 42),
+            variation: terrain::hash2(gi, gj, SEED + 43),
+            key: (gi, gj),
+        });
+    }
+    None
+}
+
+/// Closest prop within `reach` metres (horizontal) of `pos` that is in front
+/// of the player (`facing` is a unit vector on the XZ plane).
+pub fn find_prop(pos: Vec3, facing: Vec3, reach: f32) -> Option<Prop> {
+    let cell = CHUNK_SIZE / SCATTER_GRID as f32;
+    let ci = (pos.x / cell).floor() as i32;
+    let cj = (pos.z / cell).floor() as i32;
+    let mut best: Option<(f32, Prop)> = None;
+    for gj in (cj - 1)..=(cj + 1) {
+        for gi in (ci - 1)..=(ci + 1) {
+            let Some(prop) = prop_at(gi, gj) else {
+                continue;
+            };
+            let d = Vec3::new(prop.pos.x - pos.x, 0.0, prop.pos.z - pos.z);
+            let dist = d.length();
+            if dist > reach + 0.5 * prop.scale {
+                continue;
+            }
+            if dist > 0.5 && d.normalize().dot(facing) < 0.5 {
+                continue;
+            }
+            if best.map_or(true, |(b, _)| dist < b) {
+                best = Some((dist, prop));
+            }
+        }
+    }
+    best.map(|(_, prop)| prop)
+}
+
+/// Scatters trees and rocks over a chunk.
+fn scatter_props(data: &mut MeshData, coord: IVec2, origin: Vec2) {
     for j in 0..SCATTER_GRID {
         for i in 0..SCATTER_GRID {
             let gi = coord.x * SCATTER_GRID as i32 + i as i32;
             let gj = coord.y * SCATTER_GRID as i32 + j as i32;
-            let x = origin.x + (i as f32 + 0.15 + 0.7 * terrain::hash2(gi, gj, SEED + 32)) * cell;
-            let z = origin.y + (j as f32 + 0.15 + 0.7 * terrain::hash2(gi, gj, SEED + 33)) * cell;
-            let ground = terrain::ground_height(x, z);
-            let slope = terrain::slope_at(x, z);
-            let local = Vec3::new(x - origin.x, ground, z - origin.y);
-
-            // Trees: mostly in forest zones, rare elsewhere.
-            let forest = terrain::forest_density(x, z);
-            let tree_chance = if forest > 0.52 { 0.75 } else { 0.04 };
-            if terrain::hash2(gi, gj, SEED + 31) < tree_chance
-                && ground > 3.0
-                && ground < 38.0
-                && slope < 0.6
-            {
-                let scale = 0.8 + 0.6 * terrain::hash2(gi, gj, SEED + 34);
-                let variation = terrain::hash2(gi, gj, SEED + 35);
-                add_tree(data, local - Vec3::Y * 0.15, scale, variation);
+            let Some(prop) = prop_at(gi, gj) else {
                 continue;
-            }
-
-            // Rocks: anywhere above the waterline, more often on slopes.
-            let rock_chance = if slope > 0.35 { 0.25 } else { 0.04 };
-            if terrain::hash2(gi, gj, SEED + 41) < rock_chance && ground > 0.5 {
-                let scale = 0.6 + 1.4 * terrain::hash2(gi, gj, SEED + 42);
-                let variation = terrain::hash2(gi, gj, SEED + 43);
-                add_rock(data, local, scale, variation);
+            };
+            let local = Vec3::new(prop.pos.x - origin.x, prop.pos.y, prop.pos.z - origin.y);
+            match prop.kind {
+                PropKind::Tree => {
+                    add_tree(data, local - Vec3::Y * 0.15, prop.scale, prop.variation)
+                }
+                PropKind::Rock => add_rock(data, local, prop.scale, prop.variation),
             }
         }
     }
