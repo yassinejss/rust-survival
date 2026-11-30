@@ -54,7 +54,7 @@ pub fn run() {
                 })
                 .set(RenderPlugin {
                     render_creation: WgpuSettings {
-                        backends: Some(Backends::VULKAN),
+                        backends: Some(Backends::GL),
                         ..default()
                     }
                     .into(),
