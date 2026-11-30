@@ -1,6 +1,12 @@
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, WindowMode};
 
+#[cfg(target_os = "android")]
+use bevy::render::{
+    batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
+    RenderApp,
+};
+
 use crate::player::PlayerPlugin;
 use crate::settings::SettingsPlugin;
 use crate::ui::UiPlugin;
@@ -27,11 +33,11 @@ fn primary_window() -> Window {
     }
 }
 
-/// Builds and runs the whole game. Called from `main.rs` (desktop) and from
-/// the `#[bevy_main]` entry point (Android).
+/// Builds and runs the whole game.
 pub fn run() {
-    App::new()
-        .insert_resource(ClearColor(sky_color()))
+    let mut app = App::new();
+
+    app.insert_resource(ClearColor(sky_color()))
         .insert_resource(AmbientLight {
             color: Color::srgb(0.75, 0.82, 1.0),
             brightness: 450.0,
@@ -41,6 +47,15 @@ pub fn run() {
             primary_window: Some(primary_window()),
             ..default()
         }))
-        .add_plugins((SettingsPlugin, WorldPlugin, PlayerPlugin, UiPlugin))
-        .run();
+        .add_plugins((SettingsPlugin, WorldPlugin, PlayerPlugin, UiPlugin));
+
+    // Android GPU workaround:
+    // Disable GPU preprocessing to avoid unsupported storage-buffer layouts.
+    #[cfg(target_os = "android")]
+    app.sub_app_mut(RenderApp)
+        .insert_resource(GpuPreprocessingSupport {
+            max_supported_mode: GpuPreprocessingMode::None,
+        });
+
+    app.run();
 }
