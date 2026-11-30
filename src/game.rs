@@ -1,12 +1,12 @@
 use bevy::prelude::*;
-
-#[cfg(target_os = "android")]
 use bevy::render::{
+    RenderApp,
+    RenderPlugin,
+    settings::{Backends, WgpuSettings},
     batching::gpu_preprocessing::{
         GpuPreprocessingMode,
         GpuPreprocessingSupport,
     },
-    RenderApp,
 };
 
 use crate::player::PlayerPlugin;
@@ -46,10 +46,21 @@ pub fn run() {
             brightness: 450.0,
             ..default()
         })
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(primary_window()),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(primary_window()),
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: WgpuSettings {
+                        backends: Some(Backends::VULKAN),
+                        ..default()
+                    }
+                    .into(),
+                    ..default()
+                }),
+        )
         .add_plugins((
             SettingsPlugin,
             WorldPlugin,
