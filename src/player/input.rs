@@ -21,6 +21,8 @@ pub struct PlayerInput {
     pub interact: bool,
     /// Eat one food item.
     pub eat: bool,
+    /// Place the previewed building piece.
+    pub place: bool,
 }
 
 pub fn clear_input(mut input: ResMut<PlayerInput>) {
@@ -35,10 +37,14 @@ pub fn desktop_input(
     motion: Res<AccumulatedMouseMotion>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut input: ResMut<PlayerInput>,
+    panel: Res<crate::ui::panels::PanelState>,
 ) {
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
+    if panel.open {
+        return;
+    }
     if mouse.just_pressed(MouseButton::Left) {
         window.cursor_options.grab_mode = CursorGrabMode::Confined;
         window.cursor_options.visible = false;
@@ -72,4 +78,5 @@ pub fn desktop_input(
     input.crouch |= keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::KeyC);
     input.interact |= keys.pressed(KeyCode::KeyE);
     input.eat |= keys.pressed(KeyCode::KeyF);
+    input.place |= keys.pressed(KeyCode::KeyR);
 }

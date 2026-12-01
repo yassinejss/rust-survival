@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 
-use crate::survival::{Inventory, Toast, Vitals};
+use crate::survival::{Toast, Vitals};
 use crate::world::{ChunkViewer, LoadedChunks};
 
 #[derive(Component)]
@@ -15,13 +15,10 @@ pub enum VitalBar {
 }
 
 #[derive(Component)]
-pub struct InventoryText;
-
-#[derive(Component)]
 pub struct ToastText;
 
 pub fn setup_hud(mut commands: Commands) {
-    // Debug overlay (fps, position, loaded chunks). Survival bars arrive in Milestone 2.
+    // Debug overlay (fps, position, loaded chunks).
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -77,29 +74,12 @@ pub fn setup_hud(mut commands: Commands) {
             }
         });
 
-    // Inventory counts (top-right).
-    commands.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(24.0),
-            top: Val::Px(12.0),
-            ..default()
-        },
-        Text::new(""),
-        TextFont {
-            font_size: 16.0,
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        InventoryText,
-    ));
-
     // Short messages ("+4 wood", "You died").
     commands
         .spawn(Node {
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),
-            top: Val::Percent(70.0),
+            top: Val::Percent(62.0),
             justify_content: JustifyContent::Center,
             ..default()
         })
@@ -163,12 +143,7 @@ pub fn update_debug_text(
     );
 }
 
-pub fn update_vitals_hud(
-    vitals: Res<Vitals>,
-    inventory: Res<Inventory>,
-    mut bars: Query<(&VitalBar, &mut Node)>,
-    mut text: Query<&mut Text, With<InventoryText>>,
-) {
+pub fn update_vitals_hud(vitals: Res<Vitals>, mut bars: Query<(&VitalBar, &mut Node)>) {
     for (bar, mut node) in &mut bars {
         let value = match bar {
             VitalBar::Health => vitals.health,
@@ -181,19 +156,14 @@ pub fn update_vitals_hud(
             node.width = width;
         }
     }
-    let line = format!(
-        "Wood {}  Stone {}  Berries {}",
-        inventory.wood, inventory.stone, inventory.food
-    );
-    for mut t in &mut text {
-        if t.0 != line {
-            t.0 = line.clone();
-        }
-    }
 }
 
 pub fn update_toast_text(toast: Res<Toast>, mut text: Query<&mut Text, With<ToastText>>) {
-    let shown = if toast.timer > 0.0 { toast.text.as_str() } else { "" };
+    let shown = if toast.timer > 0.0 {
+        toast.text.as_str()
+    } else {
+        ""
+    };
     for mut t in &mut text {
         if t.0 != shown {
             t.0 = shown.to_string();

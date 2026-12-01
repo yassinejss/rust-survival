@@ -7,9 +7,14 @@
 //! - `player`   first-person controller and input abstraction
 //! - `ui`       HUD and touchscreen controls
 
+pub mod building;
 pub mod game;
+pub mod interact;
+pub mod inventory;
+pub mod items;
 pub mod menu;
 pub mod player;
+pub mod save;
 pub mod settings;
 pub mod state;
 pub mod survival;

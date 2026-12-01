@@ -9,6 +9,25 @@ pub enum GraphicsPreset {
 }
 
 impl GraphicsPreset {
+    pub fn index(self) -> i32 {
+        match self {
+            GraphicsPreset::VeryLow => 0,
+            GraphicsPreset::Low => 1,
+            GraphicsPreset::Medium => 2,
+            GraphicsPreset::High => 3,
+        }
+    }
+
+    pub fn from_index(i: i32) -> Option<Self> {
+        match i {
+            0 => Some(GraphicsPreset::VeryLow),
+            1 => Some(GraphicsPreset::Low),
+            2 => Some(GraphicsPreset::Medium),
+            3 => Some(GraphicsPreset::High),
+            _ => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             GraphicsPreset::VeryLow => "VERY LOW",
@@ -62,7 +81,20 @@ impl Default for GameSettings {
     }
 }
 
+/// Render-distance choices (in chunks of 64 m) offered in the Graphics menu.
+pub const CHUNK_OPTIONS: [i32; 5] = [2, 4, 6, 8, 12];
+
 impl GameSettings {
+    /// Next larger render distance, wrapping back to the smallest.
+    pub fn cycle_view_distance(&mut self) {
+        let current = self.view_distance_chunks;
+        self.view_distance_chunks = CHUNK_OPTIONS
+            .iter()
+            .copied()
+            .find(|&c| c > current)
+            .unwrap_or(CHUNK_OPTIONS[0]);
+    }
+
     pub fn apply_preset(&mut self, preset: GraphicsPreset) {
         self.preset = preset;
         self.view_distance_chunks = preset.view_distance_chunks();

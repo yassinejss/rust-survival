@@ -1,0 +1,292 @@
+//! Persistence: settings (preset + render distance) and the game save
+//! (position, vitals, inventory, built structures and box contents), stored as
+//! small text files. On Android they live in the app's private data directory.
+
+use std::fs;
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+
+use crate::building::{spawn_structure, BuildAssets, Structure, StructureKind, Structures};
+use crate::inventory::{Inventory, HOTBAR, SLOTS};
+use crate::items::{ItemKind, ItemStack};
+use crate::player::Player;
+use crate::settings::{GameSettings, GraphicsPreset, CHUNK_OPTIONS};
+use crate::state::{game_not_started, AppState};
+use crate::survival::{Toast, Vitals};
+
+const AUTOSAVE_SECONDS: f32 = 60.0;
+
+fn data_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        PathBuf::from("/data/data/com.rustsurvival.game/files")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        PathBuf::from(".")
+    }
+}
+
+fn write_file(name: &str, text: String) -> bool {
+    let dir = data_dir();
+    let _ = fs::create_dir_all(&dir);
+    fs::write(dir.join(name), text).is_ok()
+}
+
+fn read_file(name: &str) -> Option<String> {
+    fs::read_to_string(data_dir().join(name)).ok()
+}
+
+pub fn save_exists() -> bool {
+    data_dir().join("save.txt").exists()
+}
+
+#[derive(Clone)]
+pub struct SavedStructure {
+    pub kind: StructureKind,
+    pub base: Vec3,
+    pub quarter: u8,
+    pub open: bool,
+    pub stored: Vec<ItemStack>,
+}
+
+#[derive(Clone, Default)]
+pub struct SaveData {
+    pub pos: Option<Vec3>,
+    pub vitals: Vitals,
+    pub selected: usize,
+    pub slots: Vec<(usize, ItemKind, u32)>,
+    pub structures: Vec<SavedStructure>,
+}
+
+/// Set by the menu: `Some` = continue a saved game, `None` = new game.
+#[derive(Resource, Default)]
+pub struct LoadRequest(pub Option<SaveData>);
+
+pub fn write_save(
+    feet: Vec3,
+    vitals: &Vitals,
+    inventory: &Inventory,
+    structures: &Structures,
+) -> bool {
+    let mut out = String::from("version 1\n");
+    out.push_str(&format!("pos {} {} {}\n", feet.x, feet.y, feet.z));
+    out.push_str(&format!(
+        "vitals {} {} {} {}\n",
+        vitals.health, vitals.hunger, vitals.thirst, vitals.stamina
+    ));
+    out.push_str(&format!("selected {}\n", inventory.selected));
+    for (i, slot) in inventory.slots.iter().enumerate() {
+        if let Some(stack) = slot {
+            out.push_str(&format!("slot {} {} {}\n", i, stack.kind.id(), stack.qty));
+        }
+    }
+    for (i, s) in structures.list.iter().enumerate() {
+        out.push_str(&format!(
+            "struct {} {} {} {} {} {}\n",
+            s.kind.id(),
+            s.base.x,
+            s.base.y,
+            s.base.z,
+            s.quarter,
+            s.open as u8
+        ));
+        for stack in &s.storage {
+            out.push_str(&format!("stored {} {} {}\n", i, stack.kind.id(), stack.qty));
+        }
+    }
+    write_file("save.txt", out)
+}
+
+pub fn read_save() -> Option<SaveData> {
+    let text = read_file("save.txt")?;
+    let mut data = SaveData::default();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(key) = parts.next() else {
+            continue;
+        };
+        let n: Vec<f32> = parts.filter_map(|t| t.parse().ok()).collect();
+        match (key, n.len()) {
+            ("pos", 3) => data.pos = Some(Vec3::new(n[0], n[1], n[2])),
+            ("vitals", 4) => {
+                data.vitals = Vitals {
+                    health: n[0],
+                    hunger: n[1],
+                    thirst: n[2],
+                    stamina: n[3],
+                }
+            }
+            ("selected", 1) => data.selected = n[0] as usize,
+            ("slot", 3) => {
+                if let Some(kind) = ItemKind::from_id(n[1] as u8) {
+                    data.slots.push((n[0] as usize, kind, n[2] as u32));
+                }
+            }
+            ("struct", 6) => {
+                if let Some(kind) = StructureKind::from_id(n[0] as u8) {
+                    data.structures.push(SavedStructure {
+                        kind,
+                        base: Vec3::new(n[1], n[2], n[3]),
+                        quarter: n[4] as u8,
+                        open: n[5] > 0.5,
+                        stored: Vec::new(),
+                    });
+                }
+            }
+            ("stored", 3) => {
+                let index = n[0] as usize;
+                if let (Some(kind), Some(s)) =
+                    (ItemKind::from_id(n[1] as u8), data.structures.get_mut(index))
+                {
+                    s.stored.push(ItemStack {
+                        kind,
+                        qty: n[2] as u32,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    data.pos?;
+    Some(data)
+}
+
+fn write_settings(settings: &GameSettings) {
+    write_file(
+        "settings.txt",
+        format!(
+            "preset {}\nchunks {}\n",
+            settings.preset.index(),
+            settings.view_distance_chunks
+        ),
+    );
+}
+
+fn load_settings(mut settings: ResMut<GameSettings>) {
+    let Some(text) = read_file("settings.txt") else {
+        return;
+    };
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(value) = value.parse::<i32>() else {
+            continue;
+        };
+        match key {
+            "preset" => {
+                if let Some(preset) = GraphicsPreset::from_index(value) {
+                    settings.apply_preset(preset);
+                }
+            }
+            "chunks" if CHUNK_OPTIONS.contains(&value) || (2..=12).contains(&value) => {
+                settings.view_distance_chunks = value;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn save_settings_on_change(settings: Res<GameSettings>) {
+    if settings.is_changed() && !settings.is_added() {
+        write_settings(&settings);
+    }
+}
+
+/// Runs once when the first session starts: new game, or load the request.
+#[allow(clippy::too_many_arguments)]
+fn begin_game(
+    mut commands: Commands,
+    mut request: ResMut<LoadRequest>,
+    assets: Res<BuildAssets>,
+    mut vitals: ResMut<Vitals>,
+    mut inventory: ResMut<Inventory>,
+    mut structures: ResMut<Structures>,
+    mut player: Query<&mut Player>,
+) {
+    *vitals = Vitals::default();
+    *inventory = Inventory::default();
+    structures.list.clear();
+
+    let Some(data) = request.0.take() else {
+        return;
+    };
+    *vitals = data.vitals;
+    for (index, kind, qty) in data.slots {
+        if index < SLOTS {
+            inventory.slots[index] = Some(ItemStack { kind, qty });
+        }
+    }
+    inventory.selected = data.selected.min(HOTBAR - 1);
+    for s in data.structures {
+        let entity = spawn_structure(&mut commands, &assets, s.kind, s.base, s.quarter, s.open);
+        structures.list.push(Structure {
+            kind: s.kind,
+            base: s.base,
+            quarter: s.quarter,
+            open: s.open,
+            storage: s.stored,
+            entity,
+        });
+    }
+    if let (Some(pos), Ok(mut p)) = (data.pos, player.single_mut()) {
+        p.feet = pos;
+        p.velocity = Vec3::ZERO;
+    }
+}
+
+fn autosave(
+    time: Res<Time>,
+    vitals: Res<Vitals>,
+    inventory: Res<Inventory>,
+    structures: Res<Structures>,
+    player: Query<&Player>,
+    mut timer: Local<f32>,
+) {
+    *timer += time.delta_secs();
+    if *timer < AUTOSAVE_SECONDS {
+        return;
+    }
+    *timer = 0.0;
+    if let Ok(p) = player.single() {
+        write_save(p.feet, &vitals, &inventory, &structures);
+    }
+}
+
+/// Used by the pause menu.
+pub fn save_now(
+    player: &Query<&Player>,
+    vitals: &Vitals,
+    inventory: &Inventory,
+    structures: &Structures,
+    toast: &mut Toast,
+) {
+    let ok = match player.single() {
+        Ok(p) => write_save(p.feet, vitals, inventory, structures),
+        Err(_) => false,
+    };
+    toast.show(if ok { "Game saved" } else { "Save failed" });
+}
+
+pub struct SavePlugin;
+
+impl Plugin for SavePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<LoadRequest>()
+            .add_systems(Startup, load_settings)
+            .add_systems(
+                OnEnter(AppState::Playing),
+                begin_game.run_if(game_not_started),
+            )
+            .add_systems(
+                Update,
+                (
+                    save_settings_on_change,
+                    autosave.run_if(in_state(AppState::Playing)),
+                ),
+            );
+    }
+}

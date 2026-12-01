@@ -54,3 +54,22 @@ in front of you (USE button / E), eating (EAT button / F), drinking
 Known limits: harvested props stay visible (baked into chunk meshes); no
 settings screen beyond the preset button; no save/load; no crafting, weapons,
 building, animals, weather, audio, 3D models or textures yet.
+
+## Update 3 (uncompiled)
+Added: player collides with trees (trunk circle) and rocks (jump-over-able);
+Render Distance button in the menu cycles 2/4/6/8/12 chunks and changes the
+live streaming radius and fog immediately. Not done: persistence of settings,
+FPS limit, vsync toggle, resolution scale, shadows/texture/grass settings
+(nothing to apply them to yet), inventory grid, crafting, building, models, audio.
+
+## Update 4 (uncompiled): one consolidated pass
+New modules: `state`, `items`, `inventory`, `building`, `interact`, `save`,
+`ui/panels`. Menu: CONTINUE (if a save exists), NEW GAME, GRAPHICS preset,
+RENDER DISTANCE (2/4/6/8/12), QUIT; pause menu (RESUME / SAVE / SAVE & QUIT).
+Inventory: 24 slots (6 hotbar), stack limits, swap/move, drop, pick up.
+Crafting: 10 recipes with real cost checks. Building: foundation, wall, door,
+storage box, campfire with preview, snapping, validation and collision.
+Persistence: settings, position, vitals, inventory, structures, box contents.
+Limitations: placeholder cube look; campfire/clothing have no gameplay effect;
+no roofs/door frames; no assets, audio, weapons, animals, weather, day/night;
+no FPS limit / VSync / resolution scale / shadow-texture-grass settings.

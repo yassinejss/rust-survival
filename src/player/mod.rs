@@ -6,6 +6,7 @@ pub mod input;
 use bevy::prelude::*;
 
 use crate::game::sky_color;
+use crate::building::{self, Structures};
 use crate::settings::GameSettings;
 use crate::state::AppState;
 use crate::survival::Vitals;
@@ -13,6 +14,8 @@ use crate::world::terrain::{self, SEA_LEVEL};
 use crate::world::{fog_range, ChunkViewer};
 use input::PlayerInput;
 
+/// Horizontal radius of the player's collision circle (metres).
+const PLAYER_RADIUS: f32 = 0.35;
 const EYE_STAND: f32 = 1.7;
 const EYE_CROUCH: f32 = 1.1;
 const WALK_SPEED: f32 = 4.2;
@@ -120,6 +123,7 @@ fn player_movement(
     input: Res<PlayerInput>,
     settings: Res<GameSettings>,
     vitals: Res<Vitals>,
+    structures: Res<Structures>,
     mut query: Query<(&mut Transform, &mut Player)>,
 ) {
     let Ok((mut transform, mut p)) = query.single_mut() else {
@@ -177,8 +181,15 @@ fn player_movement(
         p.velocity.z = 0.0;
     }
 
+    // Trees and rocks are solid.
+    feet = crate::world::chunk::push_out_of_props(feet, PLAYER_RADIUS);
+    feet = building::push_out_of_structures(&structures, feet, PLAYER_RADIUS);
+
     // Vertical: swim, or gravity + ground contact.
-    let ground = terrain::ground_height(feet.x, feet.z);
+    let mut ground = terrain::ground_height(feet.x, feet.z);
+    if let Some(floor) = building::floor_height(&structures, feet.x, feet.z, feet.y) {
+        ground = ground.max(floor);
+    }
     if ground < SEA_LEVEL - SWIM_DEPTH {
         let target = SEA_LEVEL - 1.0;
         feet.y += (target - feet.y) * (6.0 * dt).min(1.0);

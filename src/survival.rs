@@ -1,22 +1,14 @@
-//! Survival loop: vitals, foraging/gathering, eating, death and respawn.
-//!
-//! Gathering works on the same deterministic props that chunk meshes draw
-//! (`chunk::find_prop`). Known limitation: a harvested tree/rock stays visible
-//! (it is baked into the chunk mesh) but yields nothing for `HARVEST_COOLDOWN`
-//! seconds.
-
-use std::collections::HashMap;
+//! Survival loop: vitals, eating, death and respawn, and on-screen messages.
 
 use bevy::prelude::*;
 
+use crate::inventory::Inventory;
+use crate::items::ItemKind;
 use crate::player::input::PlayerInput;
 use crate::player::{Player, PlayerSet};
 use crate::state::AppState;
-use crate::world::chunk::{find_prop, PropKind};
 use crate::world::terrain::{self, SEA_LEVEL};
 
-const REACH: f32 = 3.5;
-const HARVEST_COOLDOWN: f32 = 90.0;
 const ACTION_INTERVAL: f32 = 0.5;
 
 #[derive(Resource, Debug, Clone)]
@@ -38,18 +30,6 @@ impl Default for Vitals {
     }
 }
 
-#[derive(Resource, Default, Debug, Clone)]
-pub struct Inventory {
-    pub wood: u32,
-    pub stone: u32,
-    pub food: u32,
-}
-
-#[derive(Resource, Default)]
-struct Harvested {
-    last: HashMap<(i32, i32), f32>,
-}
-
 #[derive(Resource, Default)]
 pub struct Toast {
     pub text: String,
@@ -68,23 +48,15 @@ pub struct SurvivalPlugin;
 impl Plugin for SurvivalPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Vitals>()
-            .init_resource::<Inventory>()
-            .init_resource::<Harvested>()
             .init_resource::<Toast>()
-            .add_systems(OnEnter(AppState::Playing), reset_survival)
             .add_systems(
                 Update,
-                (update_vitals, gather, eat, respawn, tick_toast)
+                (update_vitals, eat, respawn, tick_toast)
                     .chain()
                     .after(PlayerSet::Movement)
                     .run_if(in_state(AppState::Playing)),
             );
     }
-}
-
-fn reset_survival(mut vitals: ResMut<Vitals>, mut inventory: ResMut<Inventory>) {
-    *vitals = Vitals::default();
-    *inventory = Inventory::default();
 }
 
 fn update_vitals(
@@ -125,56 +97,6 @@ fn update_vitals(
     vitals.health = vitals.health.min(100.0);
 }
 
-fn gather(
-    time: Res<Time>,
-    input: Res<PlayerInput>,
-    player: Query<&Player>,
-    mut inventory: ResMut<Inventory>,
-    mut harvested: ResMut<Harvested>,
-    mut toast: ResMut<Toast>,
-    mut cooldown: Local<f32>,
-) {
-    *cooldown = (*cooldown - time.delta_secs()).max(0.0);
-    if !input.interact || *cooldown > 0.0 {
-        return;
-    }
-    let Ok(p) = player.single() else {
-        return;
-    };
-    *cooldown = ACTION_INTERVAL;
-
-    let facing = Vec3::new(-p.yaw.sin(), 0.0, -p.yaw.cos());
-    let Some(prop) = find_prop(p.feet, facing, REACH) else {
-        toast.show("Nothing to gather here");
-        return;
-    };
-
-    let now = time.elapsed_secs();
-    if let Some(last) = harvested.last.get(&prop.key) {
-        if now - *last < HARVEST_COOLDOWN {
-            toast.show("Already harvested");
-            return;
-        }
-    }
-    harvested.last.insert(prop.key, now);
-
-    match prop.kind {
-        PropKind::Tree => {
-            inventory.wood += 4;
-            if prop.variation > 0.5 {
-                inventory.food += 2;
-                toast.show("+4 wood, +2 berries");
-            } else {
-                toast.show("+4 wood");
-            }
-        }
-        PropKind::Rock => {
-            inventory.stone += 3;
-            toast.show("+3 stone");
-        }
-    }
-}
-
 fn eat(
     time: Res<Time>,
     input: Res<PlayerInput>,
@@ -188,11 +110,10 @@ fn eat(
         return;
     }
     *cooldown = ACTION_INTERVAL;
-    if inventory.food == 0 {
+    if !inventory.remove(ItemKind::Berries, 1) {
         toast.show("No food");
         return;
     }
-    inventory.food -= 1;
     vitals.hunger = (vitals.hunger + 30.0).min(100.0);
     toast.show("Ate berries (+30 hunger)");
 }

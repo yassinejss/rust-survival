@@ -246,6 +246,37 @@ pub fn find_prop(pos: Vec3, facing: Vec3, reach: f32) -> Option<Prop> {
     best.map(|(_, prop)| prop)
 }
 
+/// Pushes a standing player (circle of `radius` at `pos`) out of trees and
+/// rocks. Rocks can be jumped onto/over once the feet are above them.
+pub fn push_out_of_props(mut pos: Vec3, radius: f32) -> Vec3 {
+    let cell = CHUNK_SIZE / SCATTER_GRID as f32;
+    let ci = (pos.x / cell).floor() as i32;
+    let cj = (pos.z / cell).floor() as i32;
+    for gj in (cj - 1)..=(cj + 1) {
+        for gi in (ci - 1)..=(ci + 1) {
+            let Some(prop) = prop_at(gi, gj) else {
+                continue;
+            };
+            let (collider_radius, height) = match prop.kind {
+                PropKind::Tree => (0.35 * prop.scale, 100.0),
+                PropKind::Rock => (0.85 * prop.scale, 0.8 * prop.scale),
+            };
+            if pos.y > prop.pos.y + height {
+                continue;
+            }
+            let d = Vec2::new(pos.x - prop.pos.x, pos.z - prop.pos.z);
+            let min_dist = collider_radius + radius;
+            let dist = d.length();
+            if dist < min_dist {
+                let dir = if dist > 1e-4 { d / dist } else { Vec2::X };
+                pos.x = prop.pos.x + dir.x * min_dist;
+                pos.z = prop.pos.z + dir.y * min_dist;
+            }
+        }
+    }
+    pos
+}
+
 /// Scatters trees and rocks over a chunk.
 fn scatter_props(data: &mut MeshData, coord: IVec2, origin: Vec2) {
     for j in 0..SCATTER_GRID {

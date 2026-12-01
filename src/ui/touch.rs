@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::player::input::PlayerInput;
+use crate::ui::panels::PanelState;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TouchButton {
@@ -23,15 +24,17 @@ pub enum TouchButton {
     Sprint,
     Interact,
     Eat,
+    Place,
 }
 
 impl TouchButton {
-    const ALL: [TouchButton; 5] = [
+    const ALL: [TouchButton; 6] = [
         TouchButton::Jump,
         TouchButton::Crouch,
         TouchButton::Sprint,
         TouchButton::Interact,
         TouchButton::Eat,
+        TouchButton::Place,
     ];
 
     fn label(self) -> &'static str {
@@ -41,6 +44,7 @@ impl TouchButton {
             TouchButton::Sprint => "RUN",
             TouchButton::Interact => "USE",
             TouchButton::Eat => "EAT",
+            TouchButton::Place => "PLACE",
         }
     }
 }
@@ -68,6 +72,7 @@ pub fn button_rect(kind: TouchButton, width: f32, height: f32) -> Rect {
         TouchButton::Crouch => Vec2::new(width - margin - size, height - margin - 2.3 * size),
         TouchButton::Interact => Vec2::new(width - margin - size, height - margin - 3.6 * size),
         TouchButton::Eat => Vec2::new(width - margin - 2.3 * size, height - margin - 2.3 * size),
+        TouchButton::Place => Vec2::new(width - margin - 3.6 * size, height - margin - size),
     };
     Rect::from_corners(min, min + Vec2::splat(size))
 }
@@ -84,10 +89,15 @@ pub fn touch_input(
     mut input: ResMut<PlayerInput>,
     mut joystick: ResMut<JoystickState>,
     mut last_look_position: Local<HashMap<u64, Vec2>>,
+    panel: Res<PanelState>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
+    if panel.open {
+        joystick.active = false;
+        return;
+    }
     let (width, height) = (window.width(), window.height());
     let joystick_radius = height * 0.14;
 
@@ -105,6 +115,7 @@ pub fn touch_input(
                 TouchButton::Sprint => input.sprint = true,
                 TouchButton::Interact => input.interact = true,
                 TouchButton::Eat => input.eat = true,
+                TouchButton::Place => input.place = true,
             }
         } else if start.x < width * 0.5 {
             if !joystick_taken {
@@ -208,6 +219,7 @@ pub fn layout_touch_ui(
             TouchButton::Sprint => input.sprint,
             TouchButton::Interact => input.interact,
             TouchButton::Eat => input.eat,
+            TouchButton::Place => input.place,
         };
         color.0 = Color::srgba(1.0, 1.0, 1.0, if pressed { 0.38 } else { 0.16 });
     }
