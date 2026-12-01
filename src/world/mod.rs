@@ -6,6 +6,8 @@ pub mod terrain;
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+#[cfg(has_terrain_texture)]
+use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::settings::GameSettings;
@@ -68,8 +70,30 @@ fn setup_world(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
+    #[cfg(has_terrain_texture)] asset_server: Res<AssetServer>,
 ) {
     // Vertex colours carry the terrain look, so one white material is shared by all chunks.
+    // If `assets/textures/terrain_albedo.png` exists at build time (see
+    // scripts/fetch_assets.py), a tiled photo texture is multiplied with the
+    // vertex colours; the UVs are world-space, 1 tile per 4 m.
+    #[cfg(has_terrain_texture)]
+    let terrain_material = materials.add(StandardMaterial {
+        base_color: Color::linear_rgb(1.7, 1.7, 1.7),
+        base_color_texture: Some(asset_server.load_with_settings(
+            "textures/terrain_albedo.png",
+            |settings: &mut ImageLoaderSettings| {
+                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    ..ImageSamplerDescriptor::linear()
+                });
+            },
+        )),
+        perceptual_roughness: 1.0,
+        reflectance: 0.05,
+        ..default()
+    });
+    #[cfg(not(has_terrain_texture))]
     let terrain_material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
         perceptual_roughness: 1.0,

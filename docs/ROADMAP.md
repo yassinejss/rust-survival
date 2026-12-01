@@ -73,3 +73,10 @@ Persistence: settings, position, vitals, inventory, structures, box contents.
 Limitations: placeholder cube look; campfire/clothing have no gameplay effect;
 no roofs/door frames; no assets, audio, weapons, animals, weather, day/night;
 no FPS limit / VSync / resolution scale / shadow-texture-grass settings.
+
+## Update 5 (uncompiled): real texture pipeline
+`scripts/fetch_assets.py` downloads a real CC0 PBR ground texture from the
+ambientCG API into `assets/textures/terrain_albedo.png` and records its license.
+`build.rs` enables the textured terrain only if that file exists at build time
+(a missing texture would otherwise stall rendering). Only the albedo map is used
+so far (no normal/roughness/AO maps, no 3D models, no viewmodel arms).
