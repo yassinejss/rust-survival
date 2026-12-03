@@ -10,6 +10,7 @@ use crate::player::{input::PlayerInput, Player, PlayerSet};
 use crate::state::AppState;
 use crate::survival::Toast;
 use crate::ui::panels::PanelState;
+use crate::viewmodel::ViewSwing;
 use crate::world::terrain::{self, SEA_LEVEL};
 
 /// Foundation / cell size in metres.
@@ -497,6 +498,7 @@ fn place_structure(
     mut inventory: ResMut<Inventory>,
     mut structures: ResMut<Structures>,
     mut toast: ResMut<Toast>,
+    mut swing: ResMut<ViewSwing>,
     mut cooldown: Local<f32>,
 ) {
     *cooldown = (*cooldown - time.delta_secs()).max(0.0);
@@ -531,6 +533,7 @@ fn place_structure(
         storage: Vec::new(),
         entity,
     });
+    swing.requested = true;
     toast.show(format!("Placed {}", placement.kind.item().name()));
 }
 

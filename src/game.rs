@@ -19,6 +19,7 @@ use crate::save::SavePlugin;
 use crate::state::StatePlugin;
 use crate::survival::SurvivalPlugin;
 use crate::ui::UiPlugin;
+use crate::viewmodel::ViewmodelPlugin;
 use crate::world::WorldPlugin;
 
 pub fn sky_color() -> Color {
@@ -80,6 +81,7 @@ pub fn run() {
             SavePlugin,
             MenuPlugin,
             UiPlugin,
+            ViewmodelPlugin,
         ));
 
     #[cfg(target_os = "android")]

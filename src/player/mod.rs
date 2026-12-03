@@ -87,6 +87,7 @@ fn spawn_player(mut commands: Commands, settings: Res<GameSettings>) {
         }),
         // No MSAA: too expensive on mobile GPUs.
         Msaa::Off,
+        Visibility::default(),
         Transform::from_translation(feet + Vec3::Y * EYE_STAND),
         DistanceFog {
             color: sky_color(),

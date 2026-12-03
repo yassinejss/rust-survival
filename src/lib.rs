@@ -19,6 +19,7 @@ pub mod settings;
 pub mod state;
 pub mod survival;
 pub mod ui;
+pub mod viewmodel;
 pub mod world;
 
 pub use game::run;

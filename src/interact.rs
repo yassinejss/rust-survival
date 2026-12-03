@@ -15,6 +15,7 @@ use crate::player::{Player, PlayerSet};
 use crate::state::AppState;
 use crate::survival::Toast;
 use crate::ui::panels::PanelState;
+use crate::viewmodel::ViewSwing;
 use crate::world::chunk::{find_prop, PropKind};
 
 const REACH: f32 = 3.5;
@@ -51,6 +52,7 @@ fn interact(
     mut inventory: ResMut<Inventory>,
     mut harvested: ResMut<Harvested>,
     mut toast: ResMut<Toast>,
+    mut swing: ResMut<ViewSwing>,
     mut structures: ResMut<Structures>,
     mut visuals: Query<&mut Transform, With<StructureVisual>>,
     dropped: Query<(Entity, &DroppedItem, &Transform), Without<StructureVisual>>,
@@ -141,6 +143,7 @@ fn interact(
     }
 
     // 3. Trees and rocks.
+    swing.requested = true;
     let Some(prop) = find_prop(p.feet, facing, REACH) else {
         toast.show("Nothing to use here");
         return;

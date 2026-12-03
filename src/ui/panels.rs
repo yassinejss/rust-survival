@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use bevy::ui::{Display, FlexWrap};
 
 use crate::inventory::{DroppedItem, Inventory, HOTBAR, SLOTS};
-use crate::items::{ItemStack, RECIPES};
+use crate::items::{ItemKind, ItemStack, RECIPES};
 use crate::player::Player;
 use crate::state::AppState;
 use crate::survival::Toast;
@@ -40,6 +40,36 @@ pub enum UiLabel {
     Info,
 }
 
+/// Icon image of the item in slot `.0` (hotbar and inventory share slot indices).
+#[derive(Component)]
+pub struct UiIcon(usize);
+
+/// Icon image of the output of recipe `.0`.
+#[derive(Component)]
+pub struct UiRecipeIcon(usize);
+
+#[derive(Resource)]
+pub struct ItemIcons(Vec<Handle<Image>>);
+
+fn icon_node(size: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        width: Val::Px(size),
+        height: Val::Px(size),
+        ..default()
+    }
+}
+
+/// Small quantity label in the bottom-right corner of a slot.
+fn qty_node() -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        right: Val::Px(3.0),
+        bottom: Val::Px(1.0),
+        ..default()
+    }
+}
+
 const SLOT_SIZE: f32 = 62.0;
 const IDLE: Color = Color::srgba(0.12, 0.12, 0.12, 0.85);
 const SELECTED: Color = Color::srgba(0.80, 0.40, 0.10, 0.95);
@@ -51,7 +81,14 @@ fn label_font(size: f32) -> TextFont {
     }
 }
 
-pub fn setup_panels(mut commands: Commands) {
+pub fn setup_panels(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(ItemIcons(
+        ItemKind::ALL
+            .iter()
+            .map(|k| asset_server.load(format!("icons/item_{}.png", k.id())))
+            .collect(),
+    ));
+
     // Hotbar (bottom centre).
     commands
         .spawn(Node {
@@ -78,6 +115,12 @@ pub fn setup_panels(mut commands: Commands) {
                 ))
                 .with_children(|b| {
                     b.spawn((
+                        icon_node(46.0),
+                        ImageNode::default().with_color(Color::srgba(1.0, 1.0, 1.0, 0.0)),
+                        UiIcon(i),
+                    ));
+                    b.spawn((
+                        qty_node(),
                         Text::new(""),
                         label_font(12.0),
                         TextColor(Color::WHITE),
@@ -172,6 +215,12 @@ pub fn setup_panels(mut commands: Commands) {
                         ))
                         .with_children(|b| {
                             b.spawn((
+                                icon_node(52.0),
+                                ImageNode::default().with_color(Color::srgba(1.0, 1.0, 1.0, 0.0)),
+                                UiIcon(i),
+                            ));
+                            b.spawn((
+                                qty_node(),
                                 Text::new(""),
                                 label_font(12.0),
                                 TextColor(Color::WHITE),
@@ -214,6 +263,16 @@ pub fn setup_panels(mut commands: Commands) {
                             UiButton::Recipe(i),
                         ))
                         .with_children(|b| {
+                            b.spawn((
+                                Node {
+                                    width: Val::Px(24.0),
+                                    height: Val::Px(24.0),
+                                    margin: UiRect::right(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                ImageNode::default(),
+                                UiRecipeIcon(i),
+                            ));
                             b.spawn((
                                 Text::new(""),
                                 label_font(14.0),
@@ -383,17 +442,48 @@ pub fn ui_actions(
 
 fn slot_text(slot: &Option<ItemStack>) -> String {
     match slot {
-        Some(stack) => format!("{}\nx{}", stack.kind.short(), stack.qty),
-        None => String::new(),
+        Some(stack) if stack.qty > 1 => format!("{}", stack.qty),
+        _ => String::new(),
     }
 }
 
 pub fn refresh_ui(
     inventory: Res<Inventory>,
     panel: Res<PanelState>,
+    icons: Option<Res<ItemIcons>>,
     mut labels: Query<(&mut Text, &UiLabel)>,
     mut buttons: Query<(&UiButton, &mut BackgroundColor)>,
+    mut slot_icons: Query<(&mut ImageNode, &UiIcon), Without<UiRecipeIcon>>,
+    mut recipe_icons: Query<(&mut ImageNode, &UiRecipeIcon), Without<UiIcon>>,
 ) {
+    if let Some(icons) = icons.as_ref() {
+        for (mut image, icon) in &mut slot_icons {
+            match inventory.slots[icon.0] {
+                Some(stack) => {
+                    let handle = &icons.0[stack.kind.id() as usize];
+                    if image.image != *handle {
+                        image.image = handle.clone();
+                    }
+                    if image.color != Color::WHITE {
+                        image.color = Color::WHITE;
+                    }
+                }
+                None => {
+                    let clear = Color::srgba(1.0, 1.0, 1.0, 0.0);
+                    if image.color != clear {
+                        image.color = clear;
+                    }
+                }
+            }
+        }
+        for (mut image, icon) in &mut recipe_icons {
+            let handle = &icons.0[RECIPES[icon.0].output.id() as usize];
+            if image.image != *handle {
+                image.image = handle.clone();
+            }
+        }
+    }
+
     for (mut text, label) in &mut labels {
         let wanted = match *label {
             UiLabel::Hotbar(i) | UiLabel::Slot(i) => slot_text(&inventory.slots[i]),
@@ -426,9 +516,8 @@ pub fn refresh_ui(
             UiButton::Slot(i) => {
                 if panel.selected == Some(i) {
                     SELECTED
-                } else if let Some(stack) = inventory.slots[i] {
-                    let c = stack.kind.color().to_srgba();
-                    Color::srgba(c.red, c.green, c.blue, 0.65)
+                } else if inventory.slots[i].is_some() {
+                    Color::srgba(0.22, 0.22, 0.22, 0.92)
                 } else {
                     IDLE
                 }

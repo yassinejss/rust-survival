@@ -21,10 +21,11 @@ pub enum ItemKind {
     Door,
     StorageBox,
     Clothing,
+    Torch,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 15] = [
+    pub const ALL: [ItemKind; 16] = [
         ItemKind::Wood,
         ItemKind::Stone,
         ItemKind::Cloth,
@@ -40,6 +41,7 @@ impl ItemKind {
         ItemKind::Door,
         ItemKind::StorageBox,
         ItemKind::Clothing,
+        ItemKind::Torch,
     ];
 
     pub fn id(self) -> u8 {
@@ -67,6 +69,7 @@ impl ItemKind {
             ItemKind::Door => "Wood Door",
             ItemKind::StorageBox => "Storage Box",
             ItemKind::Clothing => "Clothing",
+            ItemKind::Torch => "Torch",
         }
     }
 
@@ -88,6 +91,7 @@ impl ItemKind {
             ItemKind::Door => "Door",
             ItemKind::StorageBox => "Box",
             ItemKind::Clothing => "Shirt",
+            ItemKind::Torch => "Torch",
         }
     }
 
@@ -107,6 +111,7 @@ impl ItemKind {
                 Color::srgb(0.55, 0.38, 0.20)
             }
             ItemKind::Clothing => Color::srgb(0.30, 0.45, 0.30),
+            ItemKind::Torch => Color::srgb(0.95, 0.55, 0.15),
         }
     }
 
@@ -156,7 +161,7 @@ impl Recipe {
     }
 }
 
-pub const RECIPES: [Recipe; 10] = [
+pub const RECIPES: [Recipe; 11] = [
     Recipe {
         output: ItemKind::StoneHatchet,
         qty: 1,
@@ -206,5 +211,10 @@ pub const RECIPES: [Recipe; 10] = [
         output: ItemKind::Clothing,
         qty: 1,
         cost: &[(ItemKind::Cloth, 6)],
+    },
+    Recipe {
+        output: ItemKind::Torch,
+        qty: 1,
+        cost: &[(ItemKind::Wood, 3), (ItemKind::Cloth, 1)],
     },
 ];
