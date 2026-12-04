@@ -5,6 +5,7 @@ pub mod terrain;
 
 use std::collections::HashMap;
 
+use bevy::pbr::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 #[cfg(has_terrain_texture)]
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
@@ -109,6 +110,13 @@ fn setup_world(
             shadows_enabled: false,
             ..default()
         },
+        // Only used when the Shadows setting is on: 2 cascades, short range.
+        CascadeShadowConfigBuilder {
+            num_cascades: 2,
+            maximum_distance: 70.0,
+            ..default()
+        }
+        .build(),
         Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, -1.0, 0.6, 0.0)),
     ));
 

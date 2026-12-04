@@ -80,3 +80,39 @@ ambientCG API into `assets/textures/terrain_albedo.png` and records its license.
 `build.rs` enables the textured terrain only if that file exists at build time
 (a missing texture would otherwise stall rendering). Only the albedo map is used
 so far (no normal/roughness/AO maps, no 3D models, no viewmodel arms).
+
+## Update 6: launcher icon
+Generated from the owner's supplied image: PNGs for mdpi..xxxhdpi (legacy,
+round, adaptive foreground), adaptive XML (incl. monochrome for Android 13
+themed icons), `roundIcon` in the manifest, background colour #CD412B.
+Resource set is verified by file listing only; not built or seen on a device.
+
+## Update 7 (uncompiled): first-person arms, tools, icons
+- `src/viewmodel.rs`: two arms (sleeve, forearm, palm, 4 fingers x 3 joints,
+  thumb x 2) parented to the camera, with joint-driven grip poses (relaxed /
+  gripping), two-handed hold for axe, pickaxe and spear, one-handed hammer and
+  torch, equip/unequip lowering, swing/thrust on USE or PLACE, walk/run bob,
+  sprint pose, idle breathing, look sway, jump lag and landing dip.
+- Held models (cubes/cylinders): stone hatchet, stone pickaxe, wooden spear,
+  building hammer, torch (new item + recipe, emissive flame, one point light).
+- 16 original item icons in `assets/icons`, shown in hotbar, inventory, recipes.
+Limits: not a skinned mesh from a modelling tool; stylised low-poly look;
+no durability; hit timing is not synced to the swing; no sounds.
+
+## Update 8 (uncompiled): settings, performance, third person
+- `settings_menu.rs`: Settings screen (from main and pause menu), all rows real and
+  saved: graphics preset, render distance 2/4/6/8/12, FPS limit 30/40/50/60,
+  shadows on/off, adaptive quality, look sensitivity.
+- `perf.rs`: frame limiter (sleeps at end of frame), adaptive quality (lowers the
+  render distance one step when FPS stays under 80% of the cap for 6 s), sun
+  shadows toggle (2 cascades, 70 m).
+- CPU: cached prop lookups for per-frame collision/gathering; inventory UI refresh
+  only when inventory/panel change.
+- `character.rs`: full low-poly body (head+face, beanie, hoodie, hands, trousers,
+  boots) with walk/run/jump/crouch/swing animation and the held tool; F5 or the CAM
+  touch button toggles first/third person with a 0.25 s camera blend; body and
+  first-person arms are never visible together.
+- Inventory: SPLIT button halves the selected stack into a free slot.
+Not done: resolution scale (no safe render-scale API on the GL path), texture
+quality, audio settings, drag and drop, crafting queue/time/categories, UI restyle
+beyond the settings screen, real PBR texture/model assets, any measured FPS.

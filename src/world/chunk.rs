@@ -1,6 +1,9 @@
 //! Chunk meshing. One chunk = one merged mesh (terrain + trees + rocks) and
 //! therefore one draw call, instead of one entity per object.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use bevy::render::mesh::Indices;
 use bevy::render::render_resource::PrimitiveTopology;
@@ -218,6 +221,22 @@ pub fn prop_at(gi: i32, gj: i32) -> Option<Prop> {
     None
 }
 
+thread_local! {
+    static PROP_CACHE: RefCell<HashMap<(i32, i32), Option<Prop>>> = RefCell::new(HashMap::new());
+}
+
+/// `prop_at` with a small per-thread cache, for the per-frame gameplay queries
+/// (collision, gathering) that look at the same few cells every frame.
+fn prop_cached(gi: i32, gj: i32) -> Option<Prop> {
+    PROP_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() > 2048 {
+            cache.clear();
+        }
+        *cache.entry((gi, gj)).or_insert_with(|| prop_at(gi, gj))
+    })
+}
+
 /// Closest prop within `reach` metres (horizontal) of `pos` that is in front
 /// of the player (`facing` is a unit vector on the XZ plane).
 pub fn find_prop(pos: Vec3, facing: Vec3, reach: f32) -> Option<Prop> {
@@ -227,7 +246,7 @@ pub fn find_prop(pos: Vec3, facing: Vec3, reach: f32) -> Option<Prop> {
     let mut best: Option<(f32, Prop)> = None;
     for gj in (cj - 1)..=(cj + 1) {
         for gi in (ci - 1)..=(ci + 1) {
-            let Some(prop) = prop_at(gi, gj) else {
+            let Some(prop) = prop_cached(gi, gj) else {
                 continue;
             };
             let d = Vec3::new(prop.pos.x - pos.x, 0.0, prop.pos.z - pos.z);
@@ -254,7 +273,7 @@ pub fn push_out_of_props(mut pos: Vec3, radius: f32) -> Vec3 {
     let cj = (pos.z / cell).floor() as i32;
     for gj in (cj - 1)..=(cj + 1) {
         for gi in (ci - 1)..=(ci + 1) {
-            let Some(prop) = prop_at(gi, gj) else {
+            let Some(prop) = prop_cached(gi, gj) else {
                 continue;
             };
             let (collider_radius, height) = match prop.kind {

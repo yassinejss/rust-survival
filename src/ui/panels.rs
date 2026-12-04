@@ -27,6 +27,7 @@ pub enum UiButton {
     Slot(usize),
     Recipe(usize),
     Drop,
+    Split,
     Close,
     Bag,
     Pause,
@@ -288,7 +289,11 @@ pub fn setup_panels(mut commands: Commands, asset_server: Res<AssetServer>) {
                         ..default()
                     })
                     .with_children(|row| {
-                        for (button, text) in [(UiButton::Drop, "DROP"), (UiButton::Close, "CLOSE")]
+                        for (button, text) in [
+                            (UiButton::Drop, "DROP"),
+                            (UiButton::Split, "SPLIT"),
+                            (UiButton::Close, "CLOSE"),
+                        ]
                         {
                             row.spawn((
                                 Node {
@@ -332,6 +337,7 @@ pub fn ui_actions(
     let mut toggle = false;
     let mut close = false;
     let mut drop = false;
+    let mut split = false;
     let mut pause = false;
 
     for (button, interaction) in &buttons {
@@ -356,6 +362,7 @@ pub fn ui_actions(
                 Err(message) => toast.show(message),
             },
             UiButton::Drop => drop = true,
+            UiButton::Split => split = true,
             UiButton::Close => close = true,
             UiButton::Bag => toggle = true,
             UiButton::Pause => pause = true,
@@ -397,7 +404,7 @@ pub fn ui_actions(
     if close {
         panel.open = false;
     }
-    if !panel.open {
+    if !panel.open && panel.selected.is_some() {
         panel.selected = None;
     }
     if pause {
@@ -414,6 +421,29 @@ pub fn ui_actions(
         if node.display != display {
             node.display = display;
         }
+    }
+
+    if split {
+        match panel.selected.and_then(|i| inventory.slots[i].map(|s| (i, s))) {
+            None => toast.show("Select a stack first"),
+            Some((_, stack)) if stack.qty < 2 => toast.show("Nothing to split"),
+            Some((i, stack)) => match inventory.slots.iter().position(|s| s.is_none()) {
+                None => toast.show("No free slot"),
+                Some(empty) => {
+                    let half = stack.qty / 2;
+                    inventory.slots[i] = Some(ItemStack {
+                        kind: stack.kind,
+                        qty: stack.qty - half,
+                    });
+                    inventory.slots[empty] = Some(ItemStack {
+                        kind: stack.kind,
+                        qty: half,
+                    });
+                    toast.show("Stack split");
+                }
+            },
+        }
+        panel.selected = None;
     }
 
     if drop {
@@ -456,6 +486,10 @@ pub fn refresh_ui(
     mut slot_icons: Query<(&mut ImageNode, &UiIcon), Without<UiRecipeIcon>>,
     mut recipe_icons: Query<(&mut ImageNode, &UiRecipeIcon), Without<UiIcon>>,
 ) {
+    let icons_changed = icons.as_ref().is_some_and(|i| i.is_changed());
+    if !(inventory.is_changed() || panel.is_changed() || icons_changed) {
+        return;
+    }
     if let Some(icons) = icons.as_ref() {
         for (mut image, icon) in &mut slot_icons {
             match inventory.slots[icon.0] {

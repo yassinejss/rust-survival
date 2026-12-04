@@ -20,7 +20,7 @@ const SWING_SECONDS: f32 = 0.5;
 const EQUIP_SECONDS: f32 = 0.16;
 
 #[derive(Component)]
-struct ViewRoot;
+pub(crate) struct ViewRoot;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -49,7 +49,7 @@ pub struct ViewSwing {
 }
 
 #[derive(Resource)]
-struct ViewAssets {
+pub(crate) struct ViewAssets {
     cube: Handle<Mesh>,
     cyl: Handle<Mesh>,
     sphere: Handle<Mesh>,
@@ -65,12 +65,12 @@ struct ViewAssets {
 }
 
 #[derive(Resource)]
-struct ViewState {
+pub(crate) struct ViewState {
     displayed: Option<ItemKind>,
     /// 0 = raised, 1 = fully lowered (during an item switch).
     lowered: f32,
     /// < 0 = not swinging, otherwise progress 0..1.
-    swing: f32,
+    pub(crate) swing: f32,
     bob_phase: f32,
     bob_amp: f32,
     sprint: f32,
@@ -255,7 +255,7 @@ fn spawn_arm(commands: &mut Commands, a: &ViewAssets, side: Side) -> Entity {
 
 /// Tool models: origin = where the right hand grips, handle along +Y,
 /// striking head in the Y/Z plane (blade/pick tip towards -Z).
-fn spawn_tool_model(commands: &mut Commands, a: &ViewAssets, holder: Entity, kind: ItemKind) {
+pub(crate) fn spawn_tool_model(commands: &mut Commands, a: &ViewAssets, holder: Entity, kind: ItemKind) {
     let mut parts: Vec<Entity> = Vec::new();
     let q = Quat::IDENTITY;
     let cylinder = |commands: &mut Commands, mat: &Handle<StandardMaterial>, y0: f32, y1: f32, d: f32| {
@@ -369,7 +369,7 @@ fn spawn_viewmodel(
 // -------------------------------------------------------------- animation
 
 /// Only these items have a held model; everything else leaves the hands empty.
-fn visual_kind(kind: Option<ItemKind>) -> Option<ItemKind> {
+pub(crate) fn visual_kind(kind: Option<ItemKind>) -> Option<ItemKind> {
     match kind {
         Some(
             k @ (ItemKind::StoneHatchet
@@ -388,7 +388,7 @@ fn smooth(x: f32) -> f32 {
 }
 
 /// (extra pitch of the whole viewmodel, extra offset) for swing progress `t`.
-fn swing_offsets(t: f32, kind: Option<ItemKind>) -> (f32, Vec3) {
+pub(crate) fn swing_offsets(t: f32, kind: Option<ItemKind>) -> (f32, Vec3) {
     if kind == Some(ItemKind::WoodenSpear) {
         // Pull back, thrust forward, recover.
         let z = if t < 0.3 {

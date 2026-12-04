@@ -23,6 +23,8 @@ pub struct PlayerInput {
     pub eat: bool,
     /// Place the previewed building piece.
     pub place: bool,
+    /// Toggle first/third-person camera (F5 or the CAM button).
+    pub camera: bool,
 }
 
 pub fn clear_input(mut input: ResMut<PlayerInput>) {
@@ -79,4 +81,5 @@ pub fn desktop_input(
     input.interact |= keys.pressed(KeyCode::KeyE);
     input.eat |= keys.pressed(KeyCode::KeyF);
     input.place |= keys.pressed(KeyCode::KeyR);
+    input.camera |= keys.just_pressed(KeyCode::F5);
 }

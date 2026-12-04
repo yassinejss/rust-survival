@@ -157,9 +157,13 @@ fn write_settings(settings: &GameSettings) {
     write_file(
         "settings.txt",
         format!(
-            "preset {}\nchunks {}\n",
+            "preset {}\nchunks {}\nfps {}\nshadows {}\nadaptive {}\nsens {}\n",
             settings.preset.index(),
-            settings.view_distance_chunks
+            settings.view_distance_chunks,
+            settings.fps_limit,
+            settings.shadows as u8,
+            settings.adaptive_quality as u8,
+            settings.look_sensitivity
         ),
     );
 }
@@ -173,10 +177,17 @@ fn load_settings(mut settings: ResMut<GameSettings>) {
         let (Some(key), Some(value)) = (parts.next(), parts.next()) else {
             continue;
         };
-        let Ok(value) = value.parse::<i32>() else {
+        let Ok(raw) = value.parse::<f32>() else {
             continue;
         };
+        let value = raw as i32;
         match key {
+            "fps" if crate::settings::FPS_OPTIONS.contains(&(value as u32)) => {
+                settings.fps_limit = value as u32;
+            }
+            "shadows" => settings.shadows = value != 0,
+            "adaptive" => settings.adaptive_quality = value != 0,
+            "sens" if (0.25..=3.0).contains(&raw) => settings.look_sensitivity = raw,
             "preset" => {
                 if let Some(preset) = GraphicsPreset::from_index(value) {
                     settings.apply_preset(preset);

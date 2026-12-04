@@ -63,6 +63,12 @@ pub struct GameSettings {
     pub view_distance_chunks: i32,
     /// Multiplier on the base look speed (1.0 = default).
     pub look_sensitivity: f32,
+    /// Frame-rate cap (30/40/50/60), enforced by a frame limiter.
+    pub fps_limit: u32,
+    /// Real-time sun shadows (off by default; expensive on mobile GPUs).
+    pub shadows: bool,
+    /// Lowers the render distance automatically when the FPS stays too low.
+    pub adaptive_quality: bool,
 }
 
 impl Default for GameSettings {
@@ -77,12 +83,17 @@ impl Default for GameSettings {
             preset,
             view_distance_chunks: preset.view_distance_chunks(),
             look_sensitivity: 1.0,
+            fps_limit: 60,
+            shadows: false,
+            adaptive_quality: true,
         }
     }
 }
 
 /// Render-distance choices (in chunks of 64 m) offered in the Graphics menu.
 pub const CHUNK_OPTIONS: [i32; 5] = [2, 4, 6, 8, 12];
+pub const FPS_OPTIONS: [u32; 4] = [30, 40, 50, 60];
+pub const SENSITIVITY_OPTIONS: [f32; 5] = [0.5, 0.75, 1.0, 1.5, 2.0];
 
 impl GameSettings {
     /// Next larger render distance, wrapping back to the smallest.
@@ -93,6 +104,36 @@ impl GameSettings {
             .copied()
             .find(|&c| c > current)
             .unwrap_or(CHUNK_OPTIONS[0]);
+    }
+
+    pub fn cycle_fps_limit(&mut self) {
+        let current = self.fps_limit;
+        self.fps_limit = FPS_OPTIONS
+            .iter()
+            .copied()
+            .find(|&f| f > current)
+            .unwrap_or(FPS_OPTIONS[0]);
+    }
+
+    pub fn cycle_sensitivity(&mut self) {
+        let current = self.look_sensitivity;
+        self.look_sensitivity = SENSITIVITY_OPTIONS
+            .iter()
+            .copied()
+            .find(|&s| s > current + 0.01)
+            .unwrap_or(SENSITIVITY_OPTIONS[0]);
+    }
+
+    /// Steps the render distance down one option; false if already at the minimum.
+    pub fn lower_view_distance(&mut self) -> bool {
+        let current = self.view_distance_chunks;
+        match CHUNK_OPTIONS.iter().copied().rev().find(|&c| c < current) {
+            Some(lower) => {
+                self.view_distance_chunks = lower;
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn apply_preset(&mut self, preset: GraphicsPreset) {

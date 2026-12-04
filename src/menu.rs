@@ -9,7 +9,7 @@ use crate::building::Structures;
 use crate::inventory::Inventory;
 use crate::player::Player;
 use crate::save;
-use crate::settings::GameSettings;
+use crate::settings_menu::{settings_closed, SettingsOpen};
 use crate::state::AppState;
 use crate::survival::{Toast, Vitals};
 use crate::world::terrain::{self, SEA_LEVEL};
@@ -24,24 +24,18 @@ struct MenuRoot;
 #[derive(Component)]
 struct PauseRoot;
 
-#[derive(Component, Clone, Copy)]
-enum MenuLabel {
-    Graphics,
-    Chunks,
-}
-
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum MenuAction {
     Play,
     Continue,
-    Graphics,
-    Chunks,
+    Settings,
     Quit,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum PauseAction {
     Resume,
+    Settings,
     Save,
     SaveQuit,
 }
@@ -56,9 +50,18 @@ impl Plugin for MenuPlugin {
             .add_systems(OnExit(AppState::Paused), despawn_pause)
             .add_systems(
                 Update,
-                (menu_buttons, menu_camera).run_if(in_state(AppState::Menu)),
+                (
+                    menu_buttons.run_if(settings_closed),
+                    menu_camera,
+                )
+                    .run_if(in_state(AppState::Menu)),
             )
-            .add_systems(Update, pause_buttons.run_if(in_state(AppState::Paused)));
+            .add_systems(
+                Update,
+                pause_buttons
+                    .run_if(in_state(AppState::Paused))
+                    .run_if(settings_closed),
+            );
     }
 }
 
@@ -84,7 +87,7 @@ fn column_node() -> Node {
     }
 }
 
-fn spawn_menu(mut commands: Commands, settings: Res<GameSettings>) {
+fn spawn_menu(mut commands: Commands) {
     let can_continue = save::save_exists();
     commands
         .spawn((
@@ -110,24 +113,15 @@ fn spawn_menu(mut commands: Commands, settings: Res<GameSettings>) {
                 TextColor(Color::srgb(0.8, 0.8, 0.8)),
             ));
 
-            let mut entries: Vec<(MenuAction, String, Option<MenuLabel>)> = Vec::new();
+            let mut entries: Vec<(MenuAction, &str)> = Vec::new();
             if can_continue {
-                entries.push((MenuAction::Continue, "CONTINUE".to_string(), None));
+                entries.push((MenuAction::Continue, "CONTINUE"));
             }
-            entries.push((MenuAction::Play, "NEW GAME".to_string(), None));
-            entries.push((
-                MenuAction::Graphics,
-                format!("GRAPHICS: {}", settings.preset.label()),
-                Some(MenuLabel::Graphics),
-            ));
-            entries.push((
-                MenuAction::Chunks,
-                format!("RENDER DISTANCE: {}", settings.view_distance_chunks),
-                Some(MenuLabel::Chunks),
-            ));
-            entries.push((MenuAction::Quit, "QUIT".to_string(), None));
+            entries.push((MenuAction::Play, "NEW GAME"));
+            entries.push((MenuAction::Settings, "SETTINGS"));
+            entries.push((MenuAction::Quit, "QUIT"));
 
-            for (action, text, label) in entries {
+            for (action, text) in entries {
                 p.spawn((
                     button_node(),
                     BackgroundColor(NORMAL),
@@ -136,7 +130,7 @@ fn spawn_menu(mut commands: Commands, settings: Res<GameSettings>) {
                     action,
                 ))
                 .with_children(|b| {
-                    let mut e = b.spawn((
+                    b.spawn((
                         Text::new(text),
                         TextFont {
                             font_size: 20.0,
@@ -144,9 +138,6 @@ fn spawn_menu(mut commands: Commands, settings: Res<GameSettings>) {
                         },
                         TextColor(Color::WHITE),
                     ));
-                    if let Some(label) = label {
-                        e.insert(label);
-                    }
                 });
             }
         });
@@ -165,8 +156,7 @@ fn menu_buttons(
         Changed<Interaction>,
     >,
     mut next: ResMut<NextState<AppState>>,
-    mut settings: ResMut<GameSettings>,
-    mut labels: Query<(&mut Text, &MenuLabel)>,
+    mut open: ResMut<SettingsOpen>,
     mut request: ResMut<save::LoadRequest>,
     mut exit: EventWriter<AppExit>,
 ) {
@@ -183,22 +173,10 @@ fn menu_buttons(
                         request.0 = save::read_save();
                         next.set(AppState::Playing);
                     }
-                    MenuAction::Graphics => {
-                        let preset = settings.preset.next();
-                        settings.apply_preset(preset);
-                    }
-                    MenuAction::Chunks => settings.cycle_view_distance(),
+                    MenuAction::Settings => open.0 = true,
                     MenuAction::Quit => {
                         exit.write(AppExit::Success);
                     }
-                }
-                for (mut text, kind) in &mut labels {
-                    text.0 = match kind {
-                        MenuLabel::Graphics => format!("GRAPHICS: {}", settings.preset.label()),
-                        MenuLabel::Chunks => {
-                            format!("RENDER DISTANCE: {}", settings.view_distance_chunks)
-                        }
-                    };
                 }
             }
             Interaction::Hovered => background.0 = HOVER,
@@ -245,6 +223,7 @@ fn spawn_pause(mut commands: Commands) {
             ));
             for (action, text) in [
                 (PauseAction::Resume, "RESUME"),
+                (PauseAction::Settings, "SETTINGS"),
                 (PauseAction::Save, "SAVE GAME"),
                 (PauseAction::SaveQuit, "SAVE & QUIT"),
             ] {
@@ -289,6 +268,7 @@ fn pause_buttons(
     player: Query<&Player>,
     mut toast: ResMut<Toast>,
     mut exit: EventWriter<AppExit>,
+    mut open: ResMut<SettingsOpen>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
         next.set(AppState::Playing);
@@ -299,6 +279,7 @@ fn pause_buttons(
                 background.0 = PRESSED;
                 match action {
                     PauseAction::Resume => next.set(AppState::Playing),
+                    PauseAction::Settings => open.0 = true,
                     PauseAction::Save => {
                         save::save_now(&player, &vitals, &inventory, &structures, &mut toast)
                     }

@@ -25,16 +25,18 @@ pub enum TouchButton {
     Interact,
     Eat,
     Place,
+    Camera,
 }
 
 impl TouchButton {
-    const ALL: [TouchButton; 6] = [
+    const ALL: [TouchButton; 7] = [
         TouchButton::Jump,
         TouchButton::Crouch,
         TouchButton::Sprint,
         TouchButton::Interact,
         TouchButton::Eat,
         TouchButton::Place,
+        TouchButton::Camera,
     ];
 
     fn label(self) -> &'static str {
@@ -45,6 +47,7 @@ impl TouchButton {
             TouchButton::Interact => "USE",
             TouchButton::Eat => "EAT",
             TouchButton::Place => "PLACE",
+            TouchButton::Camera => "CAM",
         }
     }
 }
@@ -73,6 +76,7 @@ pub fn button_rect(kind: TouchButton, width: f32, height: f32) -> Rect {
         TouchButton::Interact => Vec2::new(width - margin - size, height - margin - 3.6 * size),
         TouchButton::Eat => Vec2::new(width - margin - 2.3 * size, height - margin - 2.3 * size),
         TouchButton::Place => Vec2::new(width - margin - 3.6 * size, height - margin - size),
+        TouchButton::Camera => Vec2::new(width - margin - 2.3 * size, height - margin - 3.6 * size),
     };
     Rect::from_corners(min, min + Vec2::splat(size))
 }
@@ -116,6 +120,7 @@ pub fn touch_input(
                 TouchButton::Interact => input.interact = true,
                 TouchButton::Eat => input.eat = true,
                 TouchButton::Place => input.place = true,
+                TouchButton::Camera => input.camera = true,
             }
         } else if start.x < width * 0.5 {
             if !joystick_taken {
@@ -220,6 +225,7 @@ pub fn layout_touch_ui(
             TouchButton::Interact => input.interact,
             TouchButton::Eat => input.eat,
             TouchButton::Place => input.place,
+            TouchButton::Camera => input.camera,
         };
         color.0 = Color::srgba(1.0, 1.0, 1.0, if pressed { 0.38 } else { 0.16 });
     }

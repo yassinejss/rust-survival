@@ -10,11 +10,14 @@ use bevy::render::{
 };
 
 use crate::building::BuildingPlugin;
+use crate::character::CharacterPlugin;
 use crate::interact::InteractPlugin;
 use crate::inventory::InventoryPlugin;
 use crate::menu::MenuPlugin;
+use crate::perf::PerfPlugin;
 use crate::player::PlayerPlugin;
 use crate::settings::SettingsPlugin;
+use crate::settings_menu::SettingsMenuPlugin;
 use crate::save::SavePlugin;
 use crate::state::StatePlugin;
 use crate::survival::SurvivalPlugin;
@@ -82,6 +85,9 @@ pub fn run() {
             MenuPlugin,
             UiPlugin,
             ViewmodelPlugin,
+            CharacterPlugin,
+            PerfPlugin,
+            SettingsMenuPlugin,
         ));
 
     #[cfg(target_os = "android")]
