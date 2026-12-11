@@ -1,21 +1,25 @@
 //! Full player body for third-person view, and the first/third-person camera
 //! toggle (F5 or the CAM touch button).
 //!
-//! The body is an original low-poly figure built from boxes: head with face
-//! (eyes, nose, mouth, hair/beanie), neck, hoodie torso, sleeves, hands, trousers
-//! and boots. Legs and arms swing while walking/running; the right hand holds
-//! the selected tool. In first person the body is hidden and the first-person
-//! arms (see `viewmodel`) are shown instead; in third person the reverse.
+//! The body uses a rigged, animated glTF character. F5/CAM still blends between
+//! the third-person model and the first-person viewmodel.
 
-use std::f32::consts::FRAC_PI_2;
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    time::Duration,
+};
 
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
+use bevy::scene::SceneInstanceReady;
 
 use crate::inventory::Inventory;
 use crate::items::ItemKind;
 use crate::player::{input::PlayerInput, Player, PlayerSet};
 use crate::state::{game_not_started, AppState};
-use crate::viewmodel::{spawn_tool_model, swing_offsets, visual_kind, ViewAssets, ViewRoot, ViewState};
+use crate::viewmodel::{
+    spawn_tool_model, visual_kind, ViewAnimationTarget, ViewAssets, ViewRoot, ViewState,
+};
 use crate::world::terrain;
 
 const CAMERA_DISTANCE: f32 = 3.0;
@@ -31,24 +35,24 @@ pub struct CameraMode {
 #[derive(Component)]
 struct BodyRoot;
 
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum Limb {
-    LeftLeg,
-    RightLeg,
-    LeftArm,
-    RightArm,
-}
-
 #[derive(Component)]
 struct BodyHand;
 
-#[derive(Default)]
-struct BodyAnim {
-    phase: f32,
-    amp: f32,
-    crouch: f32,
-    shown_tool: Option<ItemKind>,
+#[derive(Component)]
+pub(crate) struct CharacterAnimationTarget;
+
+#[derive(Resource)]
+struct CharacterAnimations {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+    walk: AnimationNodeIndex,
+    run: AnimationNodeIndex,
+    jump: AnimationNodeIndex,
+    gather: AnimationNodeIndex,
 }
+
+#[derive(Component)]
+pub(crate) struct ActiveCharacterAnimation(AnimationNodeIndex);
 
 pub struct CharacterPlugin;
 
@@ -61,7 +65,13 @@ impl Plugin for CharacterPlugin {
             )
             .add_systems(
                 Update,
-                (camera_mode, animate_body, update_body_tool)
+                (
+                    camera_mode,
+                    update_character_transform,
+                    setup_character_animations,
+                    animate_character,
+                    update_body_tool,
+                )
                     .chain()
                     .after(PlayerSet::Movement)
                     .run_if(in_state(AppState::Playing)),
@@ -76,103 +86,51 @@ fn smooth(x: f32) -> f32 {
 
 fn spawn_character(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
-    let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let mut mat = |r: f32, g: f32, b: f32| {
-        materials.add(StandardMaterial {
-            base_color: Color::srgb(r, g, b),
-            perceptual_roughness: 0.95,
-            reflectance: 0.1,
-            ..default()
-        })
-    };
-    let skin = mat(0.87, 0.68, 0.54);
-    let skin_dark = mat(0.76, 0.57, 0.44);
-    let hoodie = mat(0.27, 0.32, 0.22);
-    let pants = mat(0.22, 0.25, 0.30);
-    let boots = mat(0.20, 0.14, 0.10);
-    let beanie = mat(0.55, 0.20, 0.12);
-    let dark = mat(0.06, 0.05, 0.05);
-    let lips = mat(0.55, 0.28, 0.26);
-
-    let part = |commands: &mut Commands, m: &Handle<StandardMaterial>, pos: Vec3, size: Vec3| {
-        commands
-            .spawn((
-                Mesh3d(cube.clone()),
-                MeshMaterial3d(m.clone()),
-                Transform {
-                    translation: pos,
-                    scale: size,
-                    ..default()
-                },
-            ))
-            .id()
-    };
+    let character_asset = "models/characters/tiao.glb";
+    let clips = [
+        asset_server.load(GltfAssetLabel::Animation(6).from_asset(character_asset)),
+        asset_server.load(GltfAssetLabel::Animation(1).from_asset(character_asset)),
+        asset_server.load(GltfAssetLabel::Animation(4).from_asset(character_asset)),
+        asset_server.load(GltfAssetLabel::Animation(7).from_asset(character_asset)),
+        asset_server.load(GltfAssetLabel::Animation(5).from_asset(character_asset)),
+    ];
+    let (graph, nodes) = AnimationGraph::from_clips(clips);
+    commands.insert_resource(CharacterAnimations {
+        graph: graphs.add(graph),
+        idle: nodes[0],
+        walk: nodes[1],
+        run: nodes[2],
+        jump: nodes[3],
+        gather: nodes[4],
+    });
 
     let root = commands
+        .spawn((Transform::default(), Visibility::Hidden, BodyRoot))
+        .id();
+    let scene = commands
         .spawn((
-            Transform::default(),
-            Visibility::Hidden,
-            BodyRoot,
+            SceneRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(character_asset))),
+            Transform::from_rotation(Quat::from_rotation_y(PI)),
         ))
         .id();
+    commands.entity(root).add_child(scene);
+    commands.entity(scene).observe(attach_body_hand_to_rig);
 
-    // Static parts: torso, neck, head, face, beanie.
-    let statics = [
-        part(&mut commands, &hoodie, Vec3::new(0.0, 1.07, 0.0), Vec3::new(0.44, 0.56, 0.24)),
-        part(&mut commands, &skin, Vec3::new(0.0, 1.39, 0.0), Vec3::new(0.10, 0.10, 0.10)),
-        part(&mut commands, &skin, Vec3::new(0.0, 1.57, 0.0), Vec3::new(0.24, 0.26, 0.24)),
-        part(&mut commands, &beanie, Vec3::new(0.0, 1.72, 0.0), Vec3::new(0.27, 0.10, 0.27)),
-        part(&mut commands, &dark, Vec3::new(-0.055, 1.59, -0.122), Vec3::new(0.035, 0.030, 0.010)),
-        part(&mut commands, &dark, Vec3::new(0.055, 1.59, -0.122), Vec3::new(0.035, 0.030, 0.010)),
-        part(&mut commands, &skin_dark, Vec3::new(0.0, 1.55, -0.132), Vec3::new(0.034, 0.045, 0.030)),
-        part(&mut commands, &lips, Vec3::new(0.0, 1.49, -0.122), Vec3::new(0.065, 0.013, 0.010)),
-        part(&mut commands, &hoodie, Vec3::new(0.0, 1.37, 0.07), Vec3::new(0.30, 0.10, 0.12)),
-    ];
-    for e in statics {
-        commands.entity(root).add_child(e);
-    }
-
-    // Legs: pivot at the hip, mesh hangs below.
-    for (limb, x) in [(Limb::LeftLeg, -0.115), (Limb::RightLeg, 0.115)] {
-        let pivot = commands
-            .spawn((Transform::from_xyz(x, 0.80, 0.0), Visibility::default(), limb))
-            .id();
-        let leg = part(&mut commands, &pants, Vec3::new(0.0, -0.38, 0.0), Vec3::new(0.18, 0.76, 0.20));
-        let boot = part(&mut commands, &boots, Vec3::new(0.0, -0.74, -0.03), Vec3::new(0.19, 0.12, 0.28));
-        commands.entity(pivot).add_child(leg);
-        commands.entity(pivot).add_child(boot);
-        commands.entity(root).add_child(pivot);
-    }
-
-    // Arms: pivot at the shoulder; the right hand node carries the tool.
-    for (limb, x) in [(Limb::LeftArm, -0.285), (Limb::RightArm, 0.285)] {
-        let pivot = commands
-            .spawn((Transform::from_xyz(x, 1.30, 0.0), Visibility::default(), limb))
-            .id();
-        let sleeve = part(&mut commands, &hoodie, Vec3::new(0.0, -0.22, 0.0), Vec3::new(0.13, 0.44, 0.14));
-        let hand = part(&mut commands, &skin, Vec3::new(0.0, -0.50, 0.0), Vec3::new(0.10, 0.11, 0.10));
-        commands.entity(pivot).add_child(sleeve);
-        commands.entity(pivot).add_child(hand);
-        if limb == Limb::RightArm {
-            // Tool handle runs across the fist (arm-frame -Z).
-            let holder = commands
-                .spawn((
-                    Transform {
-                        translation: Vec3::new(0.0, -0.52, 0.0),
-                        rotation: Quat::from_rotation_x(-FRAC_PI_2),
-                        scale: Vec3::ONE,
-                    },
-                    Visibility::default(),
-                    BodyHand,
-                ))
-                .id();
-            commands.entity(pivot).add_child(holder);
-        }
-        commands.entity(root).add_child(pivot);
-    }
+    let hand = commands
+        .spawn((
+            Transform {
+                translation: Vec3::new(0.28, 1.05, 0.0),
+                rotation: Quat::from_rotation_x(-FRAC_PI_2),
+                ..default()
+            },
+            Visibility::default(),
+            BodyHand,
+        ))
+        .id();
+    commands.entity(root).add_child(hand);
 }
 
 #[allow(clippy::type_complexity)]
@@ -235,86 +193,126 @@ fn camera_mode(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn animate_body(
-    time: Res<Time>,
+fn update_character_transform(
     input: Res<PlayerInput>,
-    state: Res<ViewState>,
-    inventory: Res<Inventory>,
-    mode: Res<CameraMode>,
-    mut anim: Local<BodyAnim>,
     player: Query<&Player>,
-    mut root: Query<&mut Transform, (With<BodyRoot>, Without<Limb>)>,
-    mut limbs: Query<(&mut Transform, &Limb), Without<BodyRoot>>,
+    mut root: Query<&mut Transform, With<BodyRoot>>,
 ) {
-    if mode.blend < 0.05 {
+    let (Ok(player), Ok(mut transform)) = (player.single(), root.single_mut()) else {
         return;
+    };
+    transform.translation = player.feet;
+    transform.rotation = Quat::from_rotation_y(player.yaw);
+    transform.scale.y = if input.crouch { 0.82 } else { 1.0 };
+}
+
+fn attach_body_hand_to_rig(
+    trigger: Trigger<SceneInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    hands: Query<Entity, With<BodyHand>>,
+    animation_players: Query<Entity, With<AnimationPlayer>>,
+) {
+    let hand_bone = children.iter_descendants(trigger.target()).find(|entity| {
+        names
+            .get(*entity)
+            .is_ok_and(|name| name.as_str() == "Mao_D")
+    });
+    if let Some(player) = children
+        .iter_descendants(trigger.target())
+        .find(|entity| animation_players.contains(*entity))
+    {
+        commands.entity(player).insert(CharacterAnimationTarget);
+    } else {
+        warn!("Character glTF scene has no AnimationPlayer");
     }
-    let (Ok(p), Ok(mut root_tf)) = (player.single(), root.single_mut()) else {
+    let Ok(hand) = hands.single() else {
+        warn!("Could not find the survivor's held-item attachment");
         return;
     };
-    let dt = time.delta_secs().min(0.05);
-    let k = 1.0 - (-8.0 * dt).exp();
+    let Some(hand_bone) = hand_bone else {
+        warn!("Character glTF is missing its expected Mao_D hand bone");
+        return;
+    };
+    commands
+        .entity(hand)
+        .insert(Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)));
+    commands.entity(hand_bone).add_child(hand);
+}
 
-    let moving = input.move_axis.length() > 0.1 && p.grounded;
+fn setup_character_animations(
+    mut commands: Commands,
+    animations: Option<Res<CharacterAnimations>>,
+    mut players: Query<
+        (Entity, &mut AnimationPlayer),
+        (
+            With<CharacterAnimationTarget>,
+            Without<ViewAnimationTarget>,
+            Without<AnimationGraphHandle>,
+        ),
+    >,
+) {
+    let Some(animations) = animations else {
+        return;
+    };
+    for (entity, mut player) in &mut players {
+        let mut transitions = AnimationTransitions::new();
+        transitions
+            .play(&mut player, animations.idle, Duration::ZERO)
+            .repeat();
+        commands.entity(entity).insert((
+            AnimationGraphHandle(animations.graph.clone()),
+            transitions,
+            ActiveCharacterAnimation(animations.idle),
+        ));
+    }
+}
+
+fn animate_character(
+    input: Res<PlayerInput>,
+    view_state: Res<ViewState>,
+    animations: Res<CharacterAnimations>,
+    player: Query<&Player>,
+    mut characters: Query<
+        (
+            &mut AnimationPlayer,
+            &mut AnimationTransitions,
+            &mut ActiveCharacterAnimation,
+        ),
+        (
+            With<CharacterAnimationTarget>,
+            With<ActiveCharacterAnimation>,
+            Without<ViewAnimationTarget>,
+        ),
+    >,
+) {
+    let Ok(player_state) = player.single() else {
+        return;
+    };
+    let moving = input.move_axis.length() > 0.1 && player_state.grounded;
     let sprinting = moving && input.sprint && input.move_axis.y > 0.1 && !input.crouch;
-    let speed = if !moving {
-        0.0
-    } else if sprinting {
-        9.0
-    } else if input.crouch {
-        3.0
-    } else {
-        6.0
-    };
-    let amp_target = if sprinting {
-        0.95
+    let target = if !player_state.grounded {
+        animations.jump
+    } else if view_state.swing >= 0.0 {
+        animations.gather
+    } else if moving && sprinting {
+        animations.run
     } else if moving {
-        0.65
+        animations.walk
     } else {
-        0.0
+        animations.idle
     };
-    anim.amp += (amp_target - anim.amp) * k;
-    anim.phase += dt * speed;
-    let crouch_target = if input.crouch { 1.0 } else { 0.0 };
-    anim.crouch += (crouch_target - anim.crouch) * k;
 
-    root_tf.translation = p.feet;
-    root_tf.rotation = Quat::from_rotation_y(p.yaw);
-    root_tf.scale = Vec3::new(1.0, 1.0 - 0.18 * anim.crouch, 1.0);
-
-    let swing = (anim.phase).sin() * anim.amp;
-    let airborne = !p.grounded;
-    let holding = visual_kind(inventory.selected_kind()).is_some();
-    let idle = (time.elapsed_secs() * 1.7).sin() * 0.03;
-
-    for (mut tf, limb) in &mut limbs {
-        let target = match limb {
-            Limb::LeftLeg => {
-                if airborne { 0.5 } else { swing }
-            }
-            Limb::RightLeg => {
-                if airborne { -0.3 } else { -swing }
-            }
-            Limb::LeftArm => {
-                if airborne { -0.6 } else { -swing * 0.8 + idle }
-            }
-            Limb::RightArm => {
-                if holding {
-                    let mut angle = 0.9 - swing * 0.15;
-                    if state.swing >= 0.0 {
-                        let (pitch, _) = swing_offsets(state.swing, inventory.selected_kind());
-                        angle += pitch * 1.5;
-                    }
-                    angle
-                } else if airborne {
-                    -0.6
-                } else {
-                    swing * 0.8 - idle
-                }
-            }
-        };
-        tf.rotation = tf.rotation.slerp(Quat::from_rotation_x(target), 1.0 - (-18.0 * dt).exp());
+    for (mut player, mut transitions, mut active) in &mut characters {
+        if active.0 == target {
+            continue;
+        }
+        let animation = transitions.play(&mut player, target, Duration::from_millis(180));
+        if target != animations.gather {
+            animation.repeat();
+        }
+        active.0 = target;
     }
 }
 
@@ -323,19 +321,19 @@ fn update_body_tool(
     mut commands: Commands,
     inventory: Res<Inventory>,
     assets: Option<Res<ViewAssets>>,
-    mut anim: Local<BodyAnim>,
+    mut shown_tool: Local<Option<ItemKind>>,
     hand: Query<Entity, With<BodyHand>>,
 ) {
     let (Some(assets), Ok(hand)) = (assets, hand.single()) else {
         return;
     };
     let wanted = visual_kind(inventory.selected_kind());
-    if wanted == anim.shown_tool {
+    if wanted == *shown_tool {
         return;
     }
     commands.entity(hand).despawn_related::<Children>();
     if let Some(kind) = wanted {
         spawn_tool_model(&mut commands, &assets, hand, kind);
     }
-    anim.shown_tool = wanted;
+    *shown_tool = wanted;
 }

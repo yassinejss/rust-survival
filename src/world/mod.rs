@@ -4,15 +4,19 @@ pub mod chunk;
 pub mod terrain;
 
 use std::collections::HashMap;
+use std::f32::consts::TAU;
 
-use bevy::pbr::CascadeShadowConfigBuilder;
-use bevy::prelude::*;
+use bevy::gltf::GltfAssetLabel;
 #[cfg(has_terrain_texture)]
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::pbr::CascadeShadowConfigBuilder;
+use bevy::prelude::*;
 use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::settings::GameSettings;
-use chunk::{build_chunk_mesh, CHUNK_SIZE};
+use chunk::{
+    build_chunk_mesh, foliage_for_chunk, props_for_chunk, FoliageKind, PropKind, CHUNK_SIZE,
+};
 
 /// Finished chunk meshes uploaded per frame once the world is already populated.
 const MAX_CHUNKS_PER_FRAME: usize = 2;
@@ -36,6 +40,15 @@ struct Water;
 
 #[derive(Resource)]
 struct TerrainMaterial(Handle<StandardMaterial>);
+
+#[derive(Resource)]
+struct WorldModels {
+    common_tree: Handle<Scene>,
+    pine_tree: Handle<Scene>,
+    rock: Handle<Scene>,
+    bush: Handle<Scene>,
+    grass: Handle<Scene>,
+}
 
 #[derive(Resource, Default)]
 pub struct LoadedChunks {
@@ -62,7 +75,11 @@ impl Plugin for WorldPlugin {
             .add_systems(Startup, setup_world)
             .add_systems(
                 Update,
-                ((stream_chunks, collect_chunks).chain(), follow_water, update_fog),
+                (
+                    (stream_chunks, collect_chunks).chain(),
+                    follow_water,
+                    update_fog,
+                ),
             );
     }
 }
@@ -71,8 +88,18 @@ fn setup_world(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    #[cfg(has_terrain_texture)] asset_server: Res<AssetServer>,
+    asset_server: Res<AssetServer>,
 ) {
+    commands.insert_resource(WorldModels {
+        common_tree: asset_server
+            .load(GltfAssetLabel::Scene(0).from_asset("models/world/CommonTree_1.glb")),
+        pine_tree: asset_server
+            .load(GltfAssetLabel::Scene(0).from_asset("models/world/PineTree_1.glb")),
+        rock: asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/world/Rock_1.glb")),
+        bush: asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/world/Bush_1.glb")),
+        grass: asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/world/Grass.glb")),
+    });
+
     // Vertex colours carry the terrain look, so one white material is shared by all chunks.
     // If `assets/textures/terrain_albedo.png` exists at build time (see
     // scripts/fetch_assets.py), a tiled photo texture is multiplied with the
@@ -157,6 +184,7 @@ fn stream_chunks(
     let too_far = |c: &IVec2| (*c - center).as_vec2().length() > radius as f32 + 1.5;
     loaded.map.retain(|coord, entity| {
         if too_far(coord) {
+            commands.entity(*entity).despawn_related::<Children>();
             commands.entity(*entity).despawn();
             false
         } else {
@@ -198,6 +226,7 @@ fn collect_chunks(
     mut loaded: ResMut<LoadedChunks>,
     mut pending: ResMut<PendingChunks>,
     material: Res<TerrainMaterial>,
+    models: Res<WorldModels>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     let limit = if loaded.map.is_empty() {
@@ -223,10 +252,79 @@ fn collect_chunks(
                 Chunk { coord },
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material.0.clone()),
-                Transform::from_xyz(coord.x as f32 * CHUNK_SIZE, 0.0, coord.y as f32 * CHUNK_SIZE),
+                Transform::from_xyz(
+                    coord.x as f32 * CHUNK_SIZE,
+                    0.0,
+                    coord.y as f32 * CHUNK_SIZE,
+                ),
             ))
             .id();
+        spawn_external_prop_models(&mut commands, entity, coord, &models);
         loaded.map.insert(coord, entity);
+    }
+}
+
+fn spawn_external_prop_models(
+    commands: &mut Commands,
+    parent: Entity,
+    coord: IVec2,
+    models: &WorldModels,
+) {
+    let origin = Vec2::new(coord.x as f32 * CHUNK_SIZE, coord.y as f32 * CHUNK_SIZE);
+    for prop in props_for_chunk(coord)
+        .into_iter()
+        .filter(|prop| prop.uses_external_model())
+    {
+        let (scene, scale) = match prop.kind {
+            PropKind::Tree => {
+                let tree = if (prop.key.0 + prop.key.1).rem_euclid(2) == 0 {
+                    &models.common_tree
+                } else {
+                    &models.pine_tree
+                };
+                (tree, prop.scale * 3.2)
+            }
+            PropKind::Rock => (&models.rock, prop.scale),
+        };
+        let yaw = terrain::hash2(prop.key.0, prop.key.1, terrain::SEED + 77) * TAU;
+        let model = commands
+            .spawn((
+                SceneRoot(scene.clone()),
+                Transform {
+                    translation: Vec3::new(
+                        prop.pos.x - origin.x,
+                        prop.pos.y,
+                        prop.pos.z - origin.y,
+                    ),
+                    rotation: Quat::from_rotation_y(yaw),
+                    scale: Vec3::splat(scale),
+                },
+            ))
+            .id();
+        commands.entity(parent).add_child(model);
+    }
+
+    for foliage in foliage_for_chunk(coord) {
+        let (scene, scale) = match foliage.kind {
+            FoliageKind::Bush => (&models.bush, foliage.scale),
+            FoliageKind::Grass => (&models.grass, foliage.scale * 0.65),
+        };
+        let yaw = terrain::hash2(foliage.key.0, foliage.key.1, terrain::SEED + 55) * TAU;
+        let model = commands
+            .spawn((
+                SceneRoot(scene.clone()),
+                Transform {
+                    translation: Vec3::new(
+                        foliage.pos.x - origin.x,
+                        foliage.pos.y,
+                        foliage.pos.z - origin.y,
+                    ),
+                    rotation: Quat::from_rotation_y(yaw),
+                    scale: Vec3::splat(scale),
+                },
+            ))
+            .id();
+        commands.entity(parent).add_child(model);
     }
 }
 

@@ -3,6 +3,9 @@
 //! RENDER DISTANCE cycles the chunk radius, QUIT exits; in the pause menu
 //! RESUME / SAVE / SAVE & QUIT.
 
+use std::{f32::consts::PI, time::Duration};
+
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 use crate::building::Structures;
@@ -23,6 +26,15 @@ struct MenuRoot;
 
 #[derive(Component)]
 struct PauseRoot;
+
+#[derive(Component)]
+struct MenuCharacter;
+
+#[derive(Resource)]
+struct MenuAnimation {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+}
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 enum MenuAction {
@@ -53,6 +65,7 @@ impl Plugin for MenuPlugin {
                 (
                     menu_buttons.run_if(settings_closed),
                     menu_camera,
+                    setup_menu_animation,
                 )
                     .run_if(in_state(AppState::Menu)),
             )
@@ -87,11 +100,28 @@ fn column_node() -> Node {
     }
 }
 
-fn spawn_menu(mut commands: Commands) {
+fn menu_column_node() -> Node {
+    Node {
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        padding: UiRect::left(Val::Percent(8.0)),
+        flex_direction: FlexDirection::Column,
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::FlexStart,
+        row_gap: Val::Px(10.0),
+        ..default()
+    }
+}
+
+fn spawn_menu(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+) {
     let can_continue = save::save_exists();
     commands
         .spawn((
-            column_node(),
+            menu_column_node(),
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.30)),
             MenuRoot,
         ))
@@ -141,20 +171,41 @@ fn spawn_menu(mut commands: Commands) {
                 });
             }
         });
+
+    let character_asset = "models/characters/tiao.glb";
+    let idle_clip = asset_server.load(GltfAssetLabel::Animation(6).from_asset(character_asset));
+    let (graph, nodes) = AnimationGraph::from_clips([idle_clip]);
+    commands.insert_resource(MenuAnimation {
+        graph: graphs.add(graph),
+        idle: nodes[0],
+    });
+    let (x, z) = terrain::find_spawn();
+    commands.spawn((
+        SceneRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(character_asset))),
+        Transform::from_xyz(x, terrain::ground_height(x, z), z)
+            .with_rotation(Quat::from_rotation_y(PI)),
+        Visibility::default(),
+        MenuCharacter,
+    ));
 }
 
-fn despawn_menu(mut commands: Commands, roots: Query<Entity, With<MenuRoot>>) {
+fn despawn_menu(
+    mut commands: Commands,
+    roots: Query<Entity, With<MenuRoot>>,
+    characters: Query<Entity, With<MenuCharacter>>,
+) {
     for entity in &roots {
+        commands.entity(entity).despawn();
+    }
+    for entity in &characters {
+        commands.entity(entity).despawn_related::<Children>();
         commands.entity(entity).despawn();
     }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn menu_buttons(
-    mut buttons: Query<
-        (&Interaction, &MenuAction, &mut BackgroundColor),
-        Changed<Interaction>,
-    >,
+    mut buttons: Query<(&Interaction, &MenuAction, &mut BackgroundColor), Changed<Interaction>>,
     mut next: ResMut<NextState<AppState>>,
     mut open: ResMut<SettingsOpen>,
     mut request: ResMut<save::LoadRequest>,
@@ -188,7 +239,8 @@ fn menu_buttons(
 /// Slowly circles the spawn area; chunks stream around the camera as usual.
 fn menu_camera(
     time: Res<Time>,
-    mut camera: Query<&mut Transform, With<Camera3d>>,
+    mut camera: Query<&mut Transform, (With<Camera3d>, Without<MenuCharacter>)>,
+    mut characters: Query<&mut Transform, With<MenuCharacter>>,
     mut center: Local<Option<Vec2>>,
 ) {
     let Ok(mut tf) = camera.single_mut() else {
@@ -199,10 +251,32 @@ fn menu_camera(
         Vec2::new(x, z)
     });
     let angle = time.elapsed_secs() * 0.08;
-    let pos = c + Vec2::new(angle.cos(), angle.sin()) * 45.0;
-    let height = terrain::ground_height(pos.x, pos.y).max(SEA_LEVEL) + 14.0;
-    let target = Vec3::new(c.x, terrain::ground_height(c.x, c.y) + 4.0, c.y);
+    let pos = c + Vec2::new(angle.cos(), angle.sin()) * 8.0;
+    let height = terrain::ground_height(pos.x, pos.y).max(SEA_LEVEL) + 4.0;
+    let target = Vec3::new(c.x, terrain::ground_height(c.x, c.y) + 1.0, c.y);
     *tf = Transform::from_xyz(pos.x, height, pos.y).looking_at(target, Vec3::Y);
+    for mut character in &mut characters {
+        character.rotation = Quat::from_rotation_y(PI / 2.0 - angle);
+    }
+}
+
+fn setup_menu_animation(
+    mut commands: Commands,
+    animation: Option<Res<MenuAnimation>>,
+    mut players: Query<(Entity, &mut AnimationPlayer), Added<AnimationPlayer>>,
+) {
+    let Some(animation) = animation else {
+        return;
+    };
+    for (entity, mut player) in &mut players {
+        let mut transitions = AnimationTransitions::new();
+        transitions
+            .play(&mut player, animation.idle, Duration::ZERO)
+            .repeat();
+        commands
+            .entity(entity)
+            .insert((AnimationGraphHandle(animation.graph.clone()), transitions));
+    }
 }
 
 fn spawn_pause(mut commands: Commands) {
@@ -257,10 +331,7 @@ fn despawn_pause(mut commands: Commands, roots: Query<Entity, With<PauseRoot>>) 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn pause_buttons(
     keys: Res<ButtonInput<KeyCode>>,
-    mut buttons: Query<
-        (&Interaction, &PauseAction, &mut BackgroundColor),
-        Changed<Interaction>,
-    >,
+    mut buttons: Query<(&Interaction, &PauseAction, &mut BackgroundColor), Changed<Interaction>>,
     mut next: ResMut<NextState<AppState>>,
     vitals: Res<Vitals>,
     inventory: Res<Inventory>,

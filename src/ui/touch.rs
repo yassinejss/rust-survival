@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::player::input::PlayerInput;
+use crate::ui::maps::MapState;
 use crate::ui::panels::PanelState;
 
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,10 +27,11 @@ pub enum TouchButton {
     Eat,
     Place,
     Camera,
+    Map,
 }
 
 impl TouchButton {
-    const ALL: [TouchButton; 7] = [
+    const ALL: [TouchButton; 8] = [
         TouchButton::Jump,
         TouchButton::Crouch,
         TouchButton::Sprint,
@@ -37,6 +39,7 @@ impl TouchButton {
         TouchButton::Eat,
         TouchButton::Place,
         TouchButton::Camera,
+        TouchButton::Map,
     ];
 
     fn label(self) -> &'static str {
@@ -48,6 +51,7 @@ impl TouchButton {
             TouchButton::Eat => "EAT",
             TouchButton::Place => "PLACE",
             TouchButton::Camera => "CAM",
+            TouchButton::Map => "MAP",
         }
     }
 }
@@ -77,6 +81,7 @@ pub fn button_rect(kind: TouchButton, width: f32, height: f32) -> Rect {
         TouchButton::Eat => Vec2::new(width - margin - 2.3 * size, height - margin - 2.3 * size),
         TouchButton::Place => Vec2::new(width - margin - 3.6 * size, height - margin - size),
         TouchButton::Camera => Vec2::new(width - margin - 2.3 * size, height - margin - 3.6 * size),
+        TouchButton::Map => Vec2::new(margin, height * 0.25),
     };
     Rect::from_corners(min, min + Vec2::splat(size))
 }
@@ -94,6 +99,7 @@ pub fn touch_input(
     mut joystick: ResMut<JoystickState>,
     mut last_look_position: Local<HashMap<u64, Vec2>>,
     panel: Res<PanelState>,
+    map: Res<MapState>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -103,6 +109,16 @@ pub fn touch_input(
         return;
     }
     let (width, height) = (window.width(), window.height());
+    if map.open {
+        joystick.active = false;
+        if touches
+            .iter()
+            .any(|touch| button_at(touch.start_position(), width, height) == Some(TouchButton::Map))
+        {
+            input.map = true;
+        }
+        return;
+    }
     let joystick_radius = height * 0.14;
 
     joystick.active = false;
@@ -121,6 +137,7 @@ pub fn touch_input(
                 TouchButton::Eat => input.eat = true,
                 TouchButton::Place => input.place = true,
                 TouchButton::Camera => input.camera = true,
+                TouchButton::Map => input.map = true,
             }
         } else if start.x < width * 0.5 {
             if !joystick_taken {
@@ -204,7 +221,11 @@ pub fn layout_touch_ui(
     mut base: Query<(&mut Node, &mut Visibility), (With<JoystickBase>, Without<TouchButton>)>,
     mut knob: Query<
         (&mut Node, &mut Visibility),
-        (With<JoystickKnob>, Without<TouchButton>, Without<JoystickBase>),
+        (
+            With<JoystickKnob>,
+            Without<TouchButton>,
+            Without<JoystickBase>,
+        ),
     >,
 ) {
     let Ok(window) = windows.single() else {
@@ -226,6 +247,7 @@ pub fn layout_touch_ui(
             TouchButton::Eat => input.eat,
             TouchButton::Place => input.place,
             TouchButton::Camera => input.camera,
+            TouchButton::Map => input.map,
         };
         color.0 = Color::srgba(1.0, 1.0, 1.0, if pressed { 0.38 } else { 0.16 });
     }

@@ -1,16 +1,15 @@
 //! First-person arms, hands and held tools.
 //!
-//! The arms are built in code from a joint hierarchy (forearm, sleeve, palm,
-//! 4 fingers x 3 joints, thumb x 2 joints per hand) parented to the camera, and
-//! animated procedurally: idle breathing, walk/run bob, jump/landing, look sway,
-//! equip/unequip, swing/thrust, and per-tool grip poses (two-handed for axe,
-//! pickaxe and spear). It is NOT a skinned mesh from a modelling tool: every
-//! part is a stretched cube/cylinder, so it is low-poly and stylised.
+//! A skinned CC0 survivor arm rig is parented to the camera and animated from
+//! its glTF clips. Held tools use licensed glTF scenes where available.
 
-use std::f32::consts::FRAC_PI_2;
+use std::{f32::consts::PI, time::Duration};
 
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
+use bevy::scene::SceneInstanceReady;
 
+use crate::character::CharacterAnimationTarget;
 use crate::inventory::Inventory;
 use crate::items::ItemKind;
 use crate::player::{input::PlayerInput, Player, PlayerSet};
@@ -22,25 +21,11 @@ const EQUIP_SECONDS: f32 = 0.16;
 #[derive(Component)]
 pub(crate) struct ViewRoot;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Left,
-    Right,
-}
-
-#[derive(Component)]
-struct ArmRoot(Side);
-
 #[derive(Component)]
 struct HeldItem;
 
 #[derive(Component)]
-struct Finger {
-    side: Side,
-    /// 0..=3 = index..little, 4 = thumb.
-    finger: usize,
-    joint: usize,
-}
+pub(crate) struct ViewAnimationTarget;
 
 /// Set to true to play the swing/use animation once.
 #[derive(Resource, Default)]
@@ -53,16 +38,30 @@ pub(crate) struct ViewAssets {
     cube: Handle<Mesh>,
     cyl: Handle<Mesh>,
     sphere: Handle<Mesh>,
-    skin: Handle<StandardMaterial>,
-    sleeve: Handle<StandardMaterial>,
-    cuff: Handle<StandardMaterial>,
     wood: Handle<StandardMaterial>,
     stone: Handle<StandardMaterial>,
     stone_light: Handle<StandardMaterial>,
     metal: Handle<StandardMaterial>,
     cloth: Handle<StandardMaterial>,
     flame: Handle<StandardMaterial>,
+    axe_scene: Handle<Scene>,
+    spear_scene: Handle<Scene>,
+    hammer_scene: Handle<Scene>,
+    torch_scene: Handle<Scene>,
 }
+
+#[derive(Resource)]
+struct ViewAnimations {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+    walk: AnimationNodeIndex,
+    run: AnimationNodeIndex,
+    jump: AnimationNodeIndex,
+    gather: AnimationNodeIndex,
+}
+
+#[derive(Component)]
+pub(crate) struct ActiveViewAnimation(AnimationNodeIndex);
 
 #[derive(Resource)]
 pub(crate) struct ViewState {
@@ -108,7 +107,7 @@ impl Plugin for ViewmodelPlugin {
             )
             .add_systems(
                 Update,
-                (update_viewmodel, apply_arms, apply_fingers)
+                (setup_view_animations, animate_view_arms, update_viewmodel)
                     .chain()
                     .after(PlayerSet::Movement)
                     .run_if(in_state(AppState::Playing)),
@@ -139,156 +138,185 @@ fn part(
         .id()
 }
 
-fn finger_lengths(finger: usize) -> &'static [f32] {
-    match finger {
-        0 => &[0.038, 0.026, 0.020],
-        1 => &[0.042, 0.028, 0.021],
-        2 => &[0.038, 0.026, 0.020],
-        3 => &[0.030, 0.020, 0.017],
-        _ => &[0.036, 0.030],
-    }
-}
-
-fn finger_base_rotation(side: Side, finger: usize, joint: usize) -> Quat {
-    if finger == 4 && joint == 0 {
-        let sgn = if side == Side::Right { 1.0 } else { -1.0 };
-        Quat::from_rotation_y(sgn * 0.5)
-    } else {
-        Quat::IDENTITY
-    }
-}
-
-/// Curl in radians for a joint.
-fn curl(finger: usize, joint: usize, grip: bool) -> f32 {
-    if finger == 4 {
-        let (relaxed, gripped) = ([0.15, 0.20], [0.35, 0.50]);
-        return if grip { gripped[joint.min(1)] } else { relaxed[joint.min(1)] };
-    }
-    let (relaxed, gripped) = ([0.25, 0.35, 0.25], [1.15, 1.35, 0.95]);
-    let j = joint.min(2);
-    if grip {
-        gripped[j] + finger as f32 * 0.04
-    } else {
-        relaxed[j] + finger as f32 * 0.06
-    }
-}
-
-fn spawn_arm(commands: &mut Commands, a: &ViewAssets, side: Side) -> Entity {
-    let sgn = if side == Side::Right { 1.0 } else { -1.0 };
-    let arm = commands
-        .spawn((Transform::default(), Visibility::default(), ArmRoot(side)))
-        .id();
-    let along_z = Quat::from_rotation_x(FRAC_PI_2);
-
-    // Bare forearm, cuff and sleeve extend backwards (+Z) from the wrist.
-    let forearm = part(commands, &a.cyl, &a.skin, Vec3::new(0.0, 0.0, 0.085), along_z, Vec3::new(0.062, 0.17, 0.062));
-    let cuff = part(commands, &a.cyl, &a.cuff, Vec3::new(0.0, 0.0, 0.16), along_z, Vec3::new(0.098, 0.035, 0.098));
-    let sleeve = part(commands, &a.cyl, &a.sleeve, Vec3::new(0.0, 0.0, 0.40), along_z, Vec3::new(0.090, 0.46, 0.090));
-    // Palm and a small wrist block.
-    let palm = part(commands, &a.cube, &a.skin, Vec3::new(0.0, 0.0, -0.045), Quat::IDENTITY, Vec3::new(0.085, 0.030, 0.090));
-    for e in [forearm, cuff, sleeve, palm] {
-        commands.entity(arm).add_child(e);
-    }
-
-    // Four fingers (index..little) with three joints each.
-    let xs = [-0.030_f32, -0.010, 0.010, 0.030];
-    for (finger, x) in xs.iter().enumerate() {
-        let mut parent = arm;
-        let mut z = -0.09;
-        for (joint, len) in finger_lengths(finger).iter().enumerate() {
-            let node = commands
-                .spawn((
-                    Transform {
-                        translation: Vec3::new(if joint == 0 { sgn * x } else { 0.0 }, 0.0, z),
-                        rotation: finger_base_rotation(side, finger, joint),
-                        scale: Vec3::ONE,
-                    },
-                    Visibility::default(),
-                    Finger { side, finger, joint },
-                ))
-                .id();
-            commands.entity(parent).add_child(node);
-            let seg = part(
-                commands,
-                &a.cube,
-                &a.skin,
-                Vec3::new(0.0, 0.0, -len * 0.5),
-                Quat::IDENTITY,
-                Vec3::new(0.017, 0.016, *len),
-            );
-            commands.entity(node).add_child(seg);
-            parent = node;
-            z = -len;
-        }
-    }
-
-    // Thumb: two joints, rooted on the inner side of the palm.
-    let mut parent = arm;
-    let mut z = -0.025;
-    for (joint, len) in finger_lengths(4).iter().enumerate() {
-        let node = commands
-            .spawn((
-                Transform {
-                    translation: Vec3::new(if joint == 0 { -sgn * 0.044 } else { 0.0 }, 0.0, z),
-                    rotation: finger_base_rotation(side, 4, joint),
-                    scale: Vec3::ONE,
-                },
-                Visibility::default(),
-                Finger { side, finger: 4, joint },
-            ))
-            .id();
-        commands.entity(parent).add_child(node);
-        let seg = part(
-            commands,
-            &a.cube,
-            &a.skin,
-            Vec3::new(0.0, 0.0, -len * 0.5),
-            Quat::IDENTITY,
-            Vec3::new(0.020, 0.018, *len),
-        );
-        commands.entity(node).add_child(seg);
-        parent = node;
-        z = -len;
-    }
-    arm
-}
-
 /// Tool models: origin = where the right hand grips, handle along +Y,
 /// striking head in the Y/Z plane (blade/pick tip towards -Z).
-pub(crate) fn spawn_tool_model(commands: &mut Commands, a: &ViewAssets, holder: Entity, kind: ItemKind) {
+pub(crate) fn spawn_tool_model(
+    commands: &mut Commands,
+    a: &ViewAssets,
+    holder: Entity,
+    kind: ItemKind,
+) {
+    let scene = match kind {
+        ItemKind::StoneHatchet => Some((a.axe_scene.clone(), Vec3::new(0.0, -0.22, 0.0), 0.42)),
+        ItemKind::WoodenSpear => Some((a.spear_scene.clone(), Vec3::new(0.0, -0.35, 0.0), 0.15)),
+        ItemKind::BuildingHammer => {
+            Some((a.hammer_scene.clone(), Vec3::new(0.0, -0.12, 0.0), 0.20))
+        }
+        ItemKind::Torch => Some((a.torch_scene.clone(), Vec3::new(0.0, -0.18, 0.0), 0.45)),
+        _ => None,
+    };
+    if let Some((scene, translation, scale)) = scene {
+        let model = commands
+            .spawn((
+                SceneRoot(scene),
+                Transform {
+                    translation,
+                    scale: Vec3::splat(scale),
+                    ..default()
+                },
+            ))
+            .id();
+        commands.entity(holder).add_child(model);
+        if kind == ItemKind::Torch {
+            let light = commands
+                .spawn((
+                    PointLight {
+                        color: Color::srgb(1.0, 0.62, 0.25),
+                        intensity: 120_000.0,
+                        range: 12.0,
+                        shadows_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.36, -0.04),
+                ))
+                .id();
+            commands.entity(model).add_child(light);
+        }
+        return;
+    }
+
     let mut parts: Vec<Entity> = Vec::new();
     let q = Quat::IDENTITY;
-    let cylinder = |commands: &mut Commands, mat: &Handle<StandardMaterial>, y0: f32, y1: f32, d: f32| {
-        part(commands, &a.cyl, mat, Vec3::new(0.0, (y0 + y1) * 0.5, 0.0), q, Vec3::new(d, y1 - y0, d))
-    };
+    let cylinder =
+        |commands: &mut Commands, mat: &Handle<StandardMaterial>, y0: f32, y1: f32, d: f32| {
+            part(
+                commands,
+                &a.cyl,
+                mat,
+                Vec3::new(0.0, (y0 + y1) * 0.5, 0.0),
+                q,
+                Vec3::new(d, y1 - y0, d),
+            )
+        };
     match kind {
         ItemKind::StoneHatchet => {
             parts.push(cylinder(commands, &a.wood, -0.28, 0.32, 0.032));
-            parts.push(part(commands, &a.cube, &a.stone, Vec3::new(0.0, 0.27, -0.06), q, Vec3::new(0.040, 0.095, 0.130)));
-            parts.push(part(commands, &a.cube, &a.stone_light, Vec3::new(0.0, 0.27, -0.135), q, Vec3::new(0.012, 0.125, 0.022)));
-            parts.push(part(commands, &a.cube, &a.cloth, Vec3::new(0.0, 0.22, 0.0), q, Vec3::new(0.046, 0.04, 0.046)));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone,
+                Vec3::new(0.0, 0.27, -0.06),
+                q,
+                Vec3::new(0.040, 0.095, 0.130),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone_light,
+                Vec3::new(0.0, 0.27, -0.135),
+                q,
+                Vec3::new(0.012, 0.125, 0.022),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.cloth,
+                Vec3::new(0.0, 0.22, 0.0),
+                q,
+                Vec3::new(0.046, 0.04, 0.046),
+            ));
         }
         ItemKind::StonePickaxe => {
             parts.push(cylinder(commands, &a.wood, -0.28, 0.32, 0.032));
-            parts.push(part(commands, &a.cube, &a.stone, Vec3::new(0.0, 0.30, 0.0), q, Vec3::new(0.036, 0.046, 0.30)));
-            parts.push(part(commands, &a.cube, &a.stone_light, Vec3::new(0.0, 0.285, -0.17), Quat::from_rotation_x(0.45), Vec3::new(0.028, 0.034, 0.10)));
-            parts.push(part(commands, &a.cube, &a.stone_light, Vec3::new(0.0, 0.285, 0.17), Quat::from_rotation_x(-0.45), Vec3::new(0.028, 0.034, 0.10)));
-            parts.push(part(commands, &a.cube, &a.cloth, Vec3::new(0.0, 0.25, 0.0), q, Vec3::new(0.046, 0.04, 0.046)));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone,
+                Vec3::new(0.0, 0.30, 0.0),
+                q,
+                Vec3::new(0.036, 0.046, 0.30),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone_light,
+                Vec3::new(0.0, 0.285, -0.17),
+                Quat::from_rotation_x(0.45),
+                Vec3::new(0.028, 0.034, 0.10),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone_light,
+                Vec3::new(0.0, 0.285, 0.17),
+                Quat::from_rotation_x(-0.45),
+                Vec3::new(0.028, 0.034, 0.10),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.cloth,
+                Vec3::new(0.0, 0.25, 0.0),
+                q,
+                Vec3::new(0.046, 0.04, 0.046),
+            ));
         }
         ItemKind::WoodenSpear => {
             parts.push(cylinder(commands, &a.wood, -0.35, 1.0, 0.030));
-            parts.push(part(commands, &a.cube, &a.stone, Vec3::new(0.0, 1.07, 0.0), q, Vec3::new(0.045, 0.14, 0.012)));
-            parts.push(part(commands, &a.cube, &a.stone_light, Vec3::new(0.0, 1.17, 0.0), q, Vec3::new(0.022, 0.07, 0.010)));
-            parts.push(part(commands, &a.cube, &a.cloth, Vec3::new(0.0, 0.99, 0.0), q, Vec3::new(0.042, 0.035, 0.042)));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone,
+                Vec3::new(0.0, 1.07, 0.0),
+                q,
+                Vec3::new(0.045, 0.14, 0.012),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.stone_light,
+                Vec3::new(0.0, 1.17, 0.0),
+                q,
+                Vec3::new(0.022, 0.07, 0.010),
+            ));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.cloth,
+                Vec3::new(0.0, 0.99, 0.0),
+                q,
+                Vec3::new(0.042, 0.035, 0.042),
+            ));
         }
         ItemKind::BuildingHammer => {
             parts.push(cylinder(commands, &a.wood, -0.20, 0.25, 0.032));
-            parts.push(part(commands, &a.cube, &a.metal, Vec3::new(0.0, 0.27, 0.0), q, Vec3::new(0.060, 0.070, 0.170)));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.metal,
+                Vec3::new(0.0, 0.27, 0.0),
+                q,
+                Vec3::new(0.060, 0.070, 0.170),
+            ));
         }
         ItemKind::Torch => {
             parts.push(cylinder(commands, &a.wood, -0.12, 0.28, 0.040));
-            parts.push(part(commands, &a.cube, &a.cloth, Vec3::new(0.0, 0.31, 0.0), q, Vec3::new(0.065, 0.090, 0.065)));
-            parts.push(part(commands, &a.sphere, &a.flame, Vec3::new(0.0, 0.41, 0.0), q, Vec3::new(0.075, 0.120, 0.075)));
+            parts.push(part(
+                commands,
+                &a.cube,
+                &a.cloth,
+                Vec3::new(0.0, 0.31, 0.0),
+                q,
+                Vec3::new(0.065, 0.090, 0.065),
+            ));
+            parts.push(part(
+                commands,
+                &a.sphere,
+                &a.flame,
+                Vec3::new(0.0, 0.41, 0.0),
+                q,
+                Vec3::new(0.075, 0.120, 0.075),
+            ));
             let light = commands
                 .spawn((
                     PointLight {
@@ -314,6 +342,8 @@ fn spawn_viewmodel(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    asset_server: Res<AssetServer>,
     camera: Query<Entity, With<Camera3d>>,
 ) {
     let Ok(camera) = camera.single() else {
@@ -331,14 +361,18 @@ fn spawn_viewmodel(
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         cyl: meshes.add(Cylinder::new(0.5, 1.0)),
         sphere: meshes.add(Sphere::new(0.5)),
-        skin: mat(0.87, 0.68, 0.54, 0.8),
-        sleeve: mat(0.26, 0.30, 0.22, 1.0),
-        cuff: mat(0.18, 0.20, 0.15, 1.0),
         wood: mat(0.42, 0.28, 0.14, 0.95),
         stone: mat(0.45, 0.45, 0.47, 1.0),
         stone_light: mat(0.68, 0.68, 0.70, 0.8),
         metal: mat(0.50, 0.50, 0.55, 0.5),
         cloth: mat(0.62, 0.55, 0.40, 1.0),
+        axe_scene: asset_server.load(GltfAssetLabel::Scene(0).from_asset("models/tools/Axe.glb")),
+        spear_scene: asset_server
+            .load(GltfAssetLabel::Scene(0).from_asset("models/tools/Spear.glb")),
+        hammer_scene: asset_server
+            .load(GltfAssetLabel::Scene(0).from_asset("models/tools/Hammer_Double.glb")),
+        torch_scene: asset_server
+            .load(GltfAssetLabel::Scene(0).from_asset("models/tools/WoodenTorch.glb")),
         flame: materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.55, 0.12),
             emissive: LinearRgba::new(6.0, 2.4, 0.4, 1.0),
@@ -352,18 +386,77 @@ fn spawn_viewmodel(
         .id();
     commands.entity(camera).add_child(root);
 
-    let right = spawn_arm(&mut commands, &assets, Side::Right);
-    let left = spawn_arm(&mut commands, &assets, Side::Left);
-    commands.entity(root).add_child(right);
-    commands.entity(root).add_child(left);
+    let arms_asset = "models/characters/tiao_arms.glb";
+    let arms = commands
+        .spawn((
+            SceneRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(arms_asset))),
+            Transform {
+                translation: Vec3::new(0.0, -1.15, -0.55),
+                rotation: Quat::from_rotation_y(PI),
+                scale: Vec3::splat(0.8),
+            },
+        ))
+        .id();
+    commands.entity(root).add_child(arms);
+    commands.entity(arms).observe(attach_view_item_to_rig);
 
     let holder = commands
         .spawn((Transform::default(), Visibility::default(), HeldItem))
         .id();
-    commands.entity(right).add_child(holder);
+    commands.entity(root).add_child(holder);
+
+    let clips = [
+        asset_server.load(GltfAssetLabel::Animation(6).from_asset(arms_asset)),
+        asset_server.load(GltfAssetLabel::Animation(1).from_asset(arms_asset)),
+        asset_server.load(GltfAssetLabel::Animation(4).from_asset(arms_asset)),
+        asset_server.load(GltfAssetLabel::Animation(7).from_asset(arms_asset)),
+        asset_server.load(GltfAssetLabel::Animation(5).from_asset(arms_asset)),
+    ];
+    let (graph, nodes) = AnimationGraph::from_clips(clips);
+    commands.insert_resource(ViewAnimations {
+        graph: graphs.add(graph),
+        idle: nodes[0],
+        walk: nodes[1],
+        run: nodes[2],
+        jump: nodes[3],
+        gather: nodes[4],
+    });
 
     commands.insert_resource(assets);
     commands.insert_resource(ViewState::default());
+}
+
+fn attach_view_item_to_rig(
+    trigger: Trigger<SceneInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    held_items: Query<Entity, With<HeldItem>>,
+    animation_players: Query<Entity, With<AnimationPlayer>>,
+) {
+    let hand_bone = children.iter_descendants(trigger.target()).find(|entity| {
+        names
+            .get(*entity)
+            .is_ok_and(|name| name.as_str() == "Mao_D")
+    });
+    if let Some(player) = children
+        .iter_descendants(trigger.target())
+        .find(|entity| animation_players.contains(*entity))
+    {
+        commands.entity(player).insert(ViewAnimationTarget);
+    } else {
+        warn!("First-person arm glTF scene has no AnimationPlayer");
+    }
+    let Ok(holder) = held_items.single() else {
+        warn!("Could not find the first-person held-item attachment");
+        return;
+    };
+    let Some(hand_bone) = hand_bone else {
+        warn!("First-person arm glTF is missing its expected Mao_D hand bone");
+        return;
+    };
+    commands.entity(holder).insert(Transform::default());
+    commands.entity(hand_bone).add_child(holder);
 }
 
 // -------------------------------------------------------------- animation
@@ -411,6 +504,81 @@ pub(crate) fn swing_offsets(t: f32, kind: Option<ItemKind>) -> (f32, Vec3) {
         (-0.60 * (1.0 - v), -0.08 * (1.0 - v))
     };
     (pitch * scale, Vec3::new(0.0, 0.0, z * scale))
+}
+
+fn setup_view_animations(
+    mut commands: Commands,
+    animations: Option<Res<ViewAnimations>>,
+    mut players: Query<
+        (Entity, &mut AnimationPlayer),
+        (
+            With<ViewAnimationTarget>,
+            Without<CharacterAnimationTarget>,
+            Without<AnimationGraphHandle>,
+        ),
+    >,
+) {
+    let Some(animations) = animations else {
+        return;
+    };
+    for (entity, mut player) in &mut players {
+        let mut transitions = AnimationTransitions::new();
+        transitions
+            .play(&mut player, animations.idle, Duration::ZERO)
+            .repeat();
+        commands.entity(entity).insert((
+            AnimationGraphHandle(animations.graph.clone()),
+            transitions,
+            ActiveViewAnimation(animations.idle),
+        ));
+    }
+}
+
+fn animate_view_arms(
+    input: Res<PlayerInput>,
+    state: Res<ViewState>,
+    animations: Res<ViewAnimations>,
+    player: Query<&Player>,
+    mut arm_animations: Query<
+        (
+            &mut AnimationPlayer,
+            &mut AnimationTransitions,
+            &mut ActiveViewAnimation,
+        ),
+        (
+            With<ViewAnimationTarget>,
+            With<ActiveViewAnimation>,
+            Without<CharacterAnimationTarget>,
+        ),
+    >,
+) {
+    let Ok(player_state) = player.single() else {
+        return;
+    };
+    let moving = input.move_axis.length() > 0.1 && player_state.grounded;
+    let sprinting = moving && input.sprint && input.move_axis.y > 0.1 && !input.crouch;
+    let target = if !player_state.grounded {
+        animations.jump
+    } else if state.swing >= 0.0 {
+        animations.gather
+    } else if moving && sprinting {
+        animations.run
+    } else if moving {
+        animations.walk
+    } else {
+        animations.idle
+    };
+
+    for (mut player, mut transitions, mut active) in &mut arm_animations {
+        if active.0 == target {
+            continue;
+        }
+        let animation = transitions.play(&mut player, target, Duration::from_millis(180));
+        if target != animations.gather {
+            animation.repeat();
+        }
+        active.0 = target;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -520,122 +688,20 @@ fn update_viewmodel(
     let equip = Vec3::new(0.0, -0.38 * smooth(state.lowered), 0.0);
     let sprint_pose = Vec3::new(0.02 * state.sprint, -0.04 * state.sprint, 0.0);
 
-    root_tf.translation =
-        bob + idle + sway + swing_offset + equip + sprint_pose + Vec3::new(0.0, air - state.landing, 0.0);
+    root_tf.translation = bob
+        + idle
+        + sway
+        + swing_offset
+        + equip
+        + sprint_pose
+        + Vec3::new(0.0, air - state.landing, 0.0);
     root_tf.rotation = Quat::from_rotation_x(swing_pitch - 0.18 * state.sprint)
         * Quat::from_rotation_z(sway.x * 1.5);
-}
-
-struct Pose {
-    right: (Vec3, Quat),
-    left: (Vec3, Quat),
-    item: (Vec3, Quat),
-    right_grip: bool,
-    left_grip: bool,
-}
-
-fn compute_pose(item: Option<ItemKind>) -> Pose {
-    let right_pos = Vec3::new(0.21, -0.20, -0.50);
-    let left_rest = (
-        Vec3::new(-0.21, -0.22, -0.50),
-        Quat::from_rotation_x(0.35) * Quat::from_rotation_z(0.25),
-    );
-    let Some(kind) = item else {
-        return Pose {
-            right: (right_pos, Quat::from_rotation_x(0.35) * Quat::from_rotation_z(-0.25)),
-            left: left_rest,
-            item: (Vec3::ZERO, Quat::IDENTITY),
-            right_grip: false,
-            left_grip: false,
-        };
-    };
-
-    // Forward lean of the tool and how low the left hand grips (if two-handed).
-    let (tilt, left_grip_y): (f32, Option<f32>) = match kind {
-        ItemKind::StoneHatchet => (0.45, Some(-0.17)),
-        ItemKind::StonePickaxe => (0.45, Some(-0.17)),
-        ItemKind::WoodenSpear => (1.00, Some(-0.24)),
-        ItemKind::BuildingHammer => (0.40, None),
-        _ => (0.25, None), // torch
-    };
-
-    let right_rot = Quat::from_rotation_x(0.35) * Quat::from_rotation_z(-FRAC_PI_2);
-    let item_pos = Vec3::new(0.0, -0.035, -0.05); // under the palm, in hand space
-    let item_world = Quat::from_rotation_x(-tilt);
-    let item_local = right_rot.inverse() * item_world;
-
-    let left = match left_grip_y {
-        Some(g) => {
-            let left_rot = Quat::from_rotation_x(0.35) * Quat::from_rotation_z(FRAC_PI_2);
-            let origin = right_pos + right_rot * item_pos;
-            let handle_point = origin + item_world * Vec3::new(0.0, g, 0.0);
-            (handle_point - left_rot * item_pos, left_rot)
-        }
-        None => left_rest,
-    };
-
-    Pose {
-        right: (right_pos, right_rot),
-        left,
-        item: (item_pos, item_local),
-        right_grip: true,
-        left_grip: left_grip_y.is_some(),
-    }
-}
-
-fn apply_arms(
-    time: Res<Time>,
-    state: Res<ViewState>,
-    mut arms: Query<(&mut Transform, &ArmRoot), Without<HeldItem>>,
-    mut held: Query<&mut Transform, With<HeldItem>>,
-) {
-    let pose = compute_pose(state.displayed);
-    let k = 1.0 - (-14.0 * time.delta_secs().min(0.05)).exp();
-    for (mut tf, arm) in &mut arms {
-        let (pos, rot) = match arm.0 {
-            Side::Right => pose.right,
-            Side::Left => pose.left,
-        };
-        tf.translation = tf.translation.lerp(pos, k);
-        tf.rotation = tf.rotation.slerp(rot, k);
-    }
-    for mut tf in &mut held {
-        tf.translation = pose.item.0;
-        tf.rotation = pose.item.1;
-    }
-}
-
-fn apply_fingers(
-    time: Res<Time>,
-    state: Res<ViewState>,
-    mut fingers: Query<(&mut Transform, &Finger)>,
-) {
-    let pose = compute_pose(state.displayed);
-    let k = 1.0 - (-16.0 * time.delta_secs().min(0.05)).exp();
-    for (mut tf, f) in &mut fingers {
-        let grip = match f.side {
-            Side::Right => pose.right_grip,
-            Side::Left => pose.left_grip,
-        };
-        let target = finger_base_rotation(f.side, f.finger, f.joint)
-            * Quat::from_rotation_x(-curl(f.finger, f.joint, grip));
-        tf.rotation = tf.rotation.slerp(target, k);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn two_handed_pose_places_left_hand_near_handle() {
-        let pose = compute_pose(Some(ItemKind::StoneHatchet));
-        let right = pose.right.0;
-        let left = pose.left.0;
-        // Left hand is on the other side of the handle, within arm's reach.
-        assert!(left.x < right.x);
-        assert!((left - right).length() < 0.5);
-    }
 
     #[test]
     fn swing_returns_to_rest() {

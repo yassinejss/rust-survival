@@ -169,7 +169,7 @@ pub enum PropKind {
 }
 
 /// A tree or rock placed on the global scatter grid.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prop {
     pub kind: PropKind,
     /// World position at ground level.
@@ -178,6 +178,13 @@ pub struct Prop {
     pub variation: f32,
     /// Global scatter-grid cell; unique per prop.
     pub key: (i32, i32),
+}
+
+impl Prop {
+    /// Keep detailed glTF scenes sparse so most props stay in the merged mesh.
+    pub fn uses_external_model(&self) -> bool {
+        self.variation > 0.90
+    }
 }
 
 /// The prop (if any) in global scatter cell `(gi, gj)`. Purely a function of
@@ -219,6 +226,68 @@ pub fn prop_at(gi: i32, gj: i32) -> Option<Prop> {
         });
     }
     None
+}
+
+/// Returns the deterministic props assigned to one chunk.
+pub fn props_for_chunk(coord: IVec2) -> Vec<Prop> {
+    let mut props = Vec::new();
+    for j in 0..SCATTER_GRID {
+        for i in 0..SCATTER_GRID {
+            let gi = coord.x * SCATTER_GRID as i32 + i as i32;
+            let gj = coord.y * SCATTER_GRID as i32 + j as i32;
+            if let Some(prop) = prop_at(gi, gj) {
+                props.push(prop);
+            }
+        }
+    }
+    props
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FoliageKind {
+    Bush,
+    Grass,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foliage {
+    pub kind: FoliageKind,
+    pub pos: Vec3,
+    pub scale: f32,
+    pub key: (i32, i32),
+}
+
+/// Sparse decorative plants share the same global grid across adjacent chunks.
+pub fn foliage_for_chunk(coord: IVec2) -> Vec<Foliage> {
+    let cell = CHUNK_SIZE / SCATTER_GRID as f32;
+    let mut foliage = Vec::new();
+    for j in 0..SCATTER_GRID {
+        for i in 0..SCATTER_GRID {
+            let gi = coord.x * SCATTER_GRID as i32 + i as i32;
+            let gj = coord.y * SCATTER_GRID as i32 + j as i32;
+            let variation = terrain::hash2(gi, gj, SEED + 51);
+            if variation <= 0.985 || prop_at(gi, gj).is_some() {
+                continue;
+            }
+            let x = (gi as f32 + 0.15 + 0.7 * terrain::hash2(gi, gj, SEED + 52)) * cell;
+            let z = (gj as f32 + 0.15 + 0.7 * terrain::hash2(gi, gj, SEED + 53)) * cell;
+            let ground = terrain::ground_height(x, z);
+            if ground < 0.5 || ground > 38.0 || terrain::slope_at(x, z) > 0.6 {
+                continue;
+            }
+            foliage.push(Foliage {
+                kind: if variation < 0.993 {
+                    FoliageKind::Bush
+                } else {
+                    FoliageKind::Grass
+                },
+                pos: Vec3::new(x, ground, z),
+                scale: 0.7 + 0.6 * terrain::hash2(gi, gj, SEED + 54),
+                key: (gi, gj),
+            });
+        }
+    }
+    foliage
 }
 
 thread_local! {
@@ -298,20 +367,14 @@ pub fn push_out_of_props(mut pos: Vec3, radius: f32) -> Vec3 {
 
 /// Scatters trees and rocks over a chunk.
 fn scatter_props(data: &mut MeshData, coord: IVec2, origin: Vec2) {
-    for j in 0..SCATTER_GRID {
-        for i in 0..SCATTER_GRID {
-            let gi = coord.x * SCATTER_GRID as i32 + i as i32;
-            let gj = coord.y * SCATTER_GRID as i32 + j as i32;
-            let Some(prop) = prop_at(gi, gj) else {
-                continue;
-            };
-            let local = Vec3::new(prop.pos.x - origin.x, prop.pos.y, prop.pos.z - origin.y);
-            match prop.kind {
-                PropKind::Tree => {
-                    add_tree(data, local - Vec3::Y * 0.15, prop.scale, prop.variation)
-                }
-                PropKind::Rock => add_rock(data, local, prop.scale, prop.variation),
-            }
+    for prop in props_for_chunk(coord) {
+        if prop.uses_external_model() {
+            continue;
+        }
+        let local = Vec3::new(prop.pos.x - origin.x, prop.pos.y, prop.pos.z - origin.y);
+        match prop.kind {
+            PropKind::Tree => add_tree(data, local - Vec3::Y * 0.15, prop.scale, prop.variation),
+            PropKind::Rock => add_rock(data, local, prop.scale, prop.variation),
         }
     }
 }
@@ -385,5 +448,21 @@ mod tests {
     fn chunk_mesh_contains_terrain_grid() {
         let mesh = build_chunk_mesh(IVec2::new(0, 0));
         assert!(mesh.count_vertices() >= (CELLS + 1) * (CELLS + 1));
+    }
+
+    #[test]
+    fn chunk_props_match_deterministic_global_lookup() {
+        let coord = IVec2::new(-3, 4);
+        let props = props_for_chunk(coord);
+        assert_eq!(props, props_for_chunk(coord));
+        for prop in props {
+            assert_eq!(Some(prop), prop_at(prop.key.0, prop.key.1));
+        }
+    }
+
+    #[test]
+    fn decorative_foliage_is_deterministic() {
+        let coord = IVec2::new(7, -2);
+        assert_eq!(foliage_for_chunk(coord), foliage_for_chunk(coord));
     }
 }

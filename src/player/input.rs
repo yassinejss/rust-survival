@@ -25,6 +25,8 @@ pub struct PlayerInput {
     pub place: bool,
     /// Toggle first/third-person camera (F5 or the CAM button).
     pub camera: bool,
+    /// Toggle the regional world map.
+    pub map: bool,
 }
 
 pub fn clear_input(mut input: ResMut<PlayerInput>) {
@@ -40,11 +42,16 @@ pub fn desktop_input(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut input: ResMut<PlayerInput>,
     panel: Res<crate::ui::panels::PanelState>,
+    map: Res<crate::ui::maps::MapState>,
 ) {
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
     if panel.open {
+        return;
+    }
+    input.map |= keys.just_pressed(KeyCode::KeyM);
+    if map.open {
         return;
     }
     if mouse.just_pressed(MouseButton::Left) {
