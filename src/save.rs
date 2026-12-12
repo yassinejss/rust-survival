@@ -2,8 +2,9 @@
 //! (position, vitals, inventory, built structures and box contents), stored as
 //! small text files. On Android they live in the app's private data directory.
 
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 
@@ -17,29 +18,140 @@ use crate::survival::{Toast, Vitals};
 
 const AUTOSAVE_SECONDS: f32 = 60.0;
 
-fn data_dir() -> PathBuf {
+fn data_dir() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
-        PathBuf::from("/data/data/com.rustsurvival.game/files")
+        Some(PathBuf::from("/data/data/com.rustsurvival.game/files"))
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "linux")]
     {
-        PathBuf::from(".")
+        let xdg_data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        if let Some(path) = xdg_data_home.filter(|path| path.is_absolute()) {
+            return Some(path.join("rust-survival"));
+        }
+
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join(".local/share/rust-survival"))
     }
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    {
+        Some(PathBuf::from("."))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn migrate_legacy_file(name: &str, destination: &Path) -> io::Result<()> {
+    if destination.try_exists()? {
+        return Ok(());
+    }
+
+    let legacy = Path::new(name);
+    if legacy == destination {
+        return Ok(());
+    }
+    let contents = match fs::read(legacy) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut file = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    if let Err(error) = file.write_all(&contents) {
+        drop(file);
+        if let Err(cleanup_error) = fs::remove_file(destination) {
+            warn!(
+                "Could not remove incomplete migrated file {}: {cleanup_error}",
+                destination.display()
+            );
+        }
+        return Err(error);
+    }
+
+    info!("Migrated legacy {name} to {}", destination.display());
+    Ok(())
 }
 
 fn write_file(name: &str, text: String) -> bool {
-    let dir = data_dir();
-    let _ = fs::create_dir_all(&dir);
-    fs::write(dir.join(name), text).is_ok()
+    let Some(dir) = data_dir() else {
+        error!("Cannot resolve a writable save directory for {name}");
+        return false;
+    };
+    let path = dir.join(name);
+
+    #[cfg(target_os = "linux")]
+    if let Err(error) = migrate_legacy_file(name, &path) {
+        warn!("Could not migrate legacy {name}: {error}");
+    }
+
+    if let Err(error) = fs::create_dir_all(&dir) {
+        error!("Could not create save directory {}: {error}", dir.display());
+        return false;
+    }
+    match fs::write(&path, text) {
+        Ok(()) => true,
+        Err(error) => {
+            error!("Could not write {}: {error}", path.display());
+            false
+        }
+    }
 }
 
 fn read_file(name: &str) -> Option<String> {
-    fs::read_to_string(data_dir().join(name)).ok()
+    let Some(dir) = data_dir() else {
+        warn!("Cannot resolve a save directory while reading {name}");
+        return None;
+    };
+    let path = dir.join(name);
+
+    #[cfg(target_os = "linux")]
+    if let Err(error) = migrate_legacy_file(name, &path) {
+        warn!("Could not migrate legacy {name}: {error}");
+    }
+
+    match fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            warn!("Could not read {}: {error}", path.display());
+            None
+        }
+    }
 }
 
 pub fn save_exists() -> bool {
-    data_dir().join("save.txt").exists()
+    let Some(dir) = data_dir() else {
+        error!("Cannot resolve a save directory");
+        return false;
+    };
+    let path = dir.join("save.txt");
+
+    #[cfg(target_os = "linux")]
+    if let Err(error) = migrate_legacy_file("save.txt", &path) {
+        warn!("Could not migrate legacy save.txt: {error}");
+    }
+
+    match path.try_exists() {
+        Ok(exists) => exists,
+        Err(error) => {
+            warn!("Could not check for {}: {error}", path.display());
+            false
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -137,9 +249,10 @@ pub fn read_save() -> Option<SaveData> {
             }
             ("stored", 3) => {
                 let index = n[0] as usize;
-                if let (Some(kind), Some(s)) =
-                    (ItemKind::from_id(n[1] as u8), data.structures.get_mut(index))
-                {
+                if let (Some(kind), Some(s)) = (
+                    ItemKind::from_id(n[1] as u8),
+                    data.structures.get_mut(index),
+                ) {
                     s.stored.push(ItemStack {
                         kind,
                         qty: n[2] as u32,
@@ -299,5 +412,37 @@ impl Plugin for SavePlugin {
                     autosave.run_if(in_state(AppState::Playing)),
                 ),
             );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn legacy_migration_copies_without_overwriting_or_deleting() {
+        let id = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "rust-survival-save-migration-{}-{id}",
+            std::process::id()
+        ));
+        let legacy = root.join("legacy/save.txt");
+        let destination = root.join("xdg/rust-survival/save.txt");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::write(&legacy, "legacy contents").unwrap();
+
+        migrate_legacy_file(legacy.to_str().unwrap(), &destination).unwrap();
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "legacy contents");
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), "legacy contents");
+
+        fs::write(&destination, "newer contents").unwrap();
+        migrate_legacy_file(legacy.to_str().unwrap(), &destination).unwrap();
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "newer contents");
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

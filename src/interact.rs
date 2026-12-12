@@ -137,7 +137,11 @@ fn interact(
         if left == stack.qty {
             toast.show("Inventory full");
         } else {
-            toast.show(format!("Picked up {} x{}", stack.kind.name(), stack.qty - left));
+            toast.show(format!(
+                "Picked up {} x{}",
+                stack.kind.name(),
+                stack.qty - left
+            ));
         }
         return;
     }
@@ -171,7 +175,11 @@ fn interact(
     };
     match prop.kind {
         PropKind::Tree => {
-            let wood = if tool == Some(ItemKind::StoneHatchet) { 8 } else { 4 };
+            let wood = if tool == Some(ItemKind::StoneHatchet) {
+                8
+            } else {
+                4
+            };
             give(&mut inventory, ItemKind::Wood, wood);
             if prop.variation > 0.5 {
                 give(&mut inventory, ItemKind::Berries, 2);
@@ -183,7 +191,11 @@ fn interact(
             let pick = tool == Some(ItemKind::StonePickaxe);
             give(&mut inventory, ItemKind::Stone, if pick { 6 } else { 3 });
             if prop.variation > 0.7 {
-                give(&mut inventory, ItemKind::MetalFragments, if pick { 2 } else { 1 });
+                give(
+                    &mut inventory,
+                    ItemKind::MetalFragments,
+                    if pick { 2 } else { 1 },
+                );
             }
         }
     }

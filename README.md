@@ -1,14 +1,14 @@
 # Rust Survival (Milestone 1)
 
-An original open-world survival game for Android, written in Rust with the Bevy engine.
+An original open-world survival game for Android and Linux desktop, written in Rust with the Bevy engine.
 Inspired by the genre of PC survival games; it contains no code, art or sound from any commercial game.
 
-## Status: UNVERIFIED
+## Build status
 
-This ZIP was produced in an environment **without Rust, network access or the Android SDK**.
-Nothing here has been compiled, run, or installed on a phone. Expect to fix a few compiler
-errors on the first build (Bevy's API is large and changes every release). The pinned version
-is `bevy = 0.16.1`. See `TERMUX_BUILD.md` for the build loop.
+The Linux desktop build and tests are verified with the pinned `bevy = 0.16.1`.
+Interactive graphics are not verified in headless Codespaces. Android builds and
+device behavior are not revalidated by the Linux workflow; see `TERMUX_BUILD.md`
+for the Android build loop.
 
 ## What Milestone 1 contains
 
@@ -19,7 +19,7 @@ is `bevy = 0.16.1`. See `TERMUX_BUILD.md` for the build loop.
 - First-person controller: walk, sprint, crouch, jump, gravity, slope limit, swimming at the surface, head bob.
   Collision uses the same height function the mesh is built from.
 - Touch controls: floating left joystick, right-side swipe to look, JUMP / RUN / CROUCH buttons.
-- Desktop test controls: WASD, mouse (click to capture, Esc to release), Space, Shift, Ctrl/C, F1/F2/F3 = Low/Medium/High view distance.
+- Desktop controls: WASD, captured mouse look, left-click use, right-click building placement, Space, Shift, Ctrl/C, Escape.
 - Debug overlay: fps, loaded chunks, position.
 - Android project (GameActivity), build script, GitHub Actions workflow.
 - Unit tests for terrain and chunk meshing (`cargo test`).
@@ -40,6 +40,9 @@ helps a future server-authoritative design).
 | Jump | JUMP button | Space |
 | Sprint | hold RUN (and push forward) | Shift |
 | Crouch | hold CROUCH | Ctrl or C |
+| Use/interact | USE button | captured left click or E |
+| Place building | PLACE button | captured right click or R |
+| Pause/release pointer | pause button | Escape |
 
 ## Project layout
 
@@ -65,14 +68,13 @@ Future survival systems get their own modules next to these (`survival/`, `inven
 ## Build
 
 - Easiest (phone only): GitHub Actions, see `TERMUX_BUILD.md`.
-- Linux desktop: `./scripts/build_linux.sh` (needs Bevy's system libs, listed in the script).
+- Linux desktop: install the dependencies in [`docs/LINUX_DESKTOP.md`](docs/LINUX_DESKTOP.md), then run `./scripts/build_linux.sh` and `./scripts/run_linux.sh`.
+- Linux AppImage: `./scripts/package_appimage.sh`; output is `dist/RustSurvival.AppImage`.
 - Android on a Linux PC: install Rust, JDK 17, Android SDK + NDK 26, `cargo install cargo-ndk --locked`,
   Gradle 8.7, set `ANDROID_HOME`, then `./scripts/build_android.sh`. Output: `dist/RustSurvival-debug.apk`.
 
 ## Known limitations / risks
 
-- Never compiled. The first CI run may fail on API mismatches; paste the error log to get it fixed.
-- `Cargo.lock` is not included (no network to generate it). Generate it once (`cargo generate-lockfile`) and commit it.
 - Chunk meshes are built on the main thread (2 per frame); expect small hitches when moving fast. Async generation is a planned improvement.
 - No LOD yet; view distance is the main performance control.
 - The APK is debug-signed (fine for sideloading, not for Google Play).

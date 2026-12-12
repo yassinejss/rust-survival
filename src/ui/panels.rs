@@ -9,6 +9,7 @@ use crate::items::{ItemKind, ItemStack, RECIPES};
 use crate::player::Player;
 use crate::state::AppState;
 use crate::survival::Toast;
+use crate::ui::maps::MapState;
 use crate::world::terrain;
 
 #[derive(Resource, Default)]
@@ -171,8 +172,11 @@ pub fn setup_panels(mut commands: Commands, asset_server: Res<AssetServer>) {
                 width: Val::Percent(90.0),
                 height: Val::Percent(90.0),
                 flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
                 column_gap: Val::Px(24.0),
+                row_gap: Val::Px(16.0),
                 padding: UiRect::all(Val::Px(14.0)),
+                overflow: Overflow::scroll_y(),
                 display: Display::None,
                 ..default()
             },
@@ -246,7 +250,7 @@ pub fn setup_panels(mut commands: Commands, asset_server: Res<AssetServer>) {
             })
             .with_children(|right| {
                 right.spawn((
-                    Text::new("CRAFTING  (tap to craft)"),
+                    Text::new("CRAFTING  (select to craft)"),
                     label_font(18.0),
                     TextColor(Color::srgb(0.9, 0.5, 0.2)),
                 ));
@@ -293,8 +297,7 @@ pub fn setup_panels(mut commands: Commands, asset_server: Res<AssetServer>) {
                             (UiButton::Drop, "DROP"),
                             (UiButton::Split, "SPLIT"),
                             (UiButton::Close, "CLOSE"),
-                        ]
-                        {
+                        ] {
                             row.spawn((
                                 Node {
                                     width: Val::Px(110.0),
@@ -326,6 +329,7 @@ pub fn ui_actions(
     buttons: Query<(&UiButton, &Interaction), Changed<Interaction>>,
     mut inventory: ResMut<Inventory>,
     mut panel: ResMut<PanelState>,
+    mut map: ResMut<MapState>,
     mut toast: ResMut<Toast>,
     mut next: ResMut<NextState<AppState>>,
     mut roots: Query<&mut Node, With<PanelRoot>>,
@@ -378,6 +382,8 @@ pub fn ui_actions(
     if keys.just_pressed(KeyCode::Escape) {
         if panel.open {
             close = true;
+        } else if map.open {
+            map.open = false;
         } else {
             pause = true;
         }
@@ -424,7 +430,10 @@ pub fn ui_actions(
     }
 
     if split {
-        match panel.selected.and_then(|i| inventory.slots[i].map(|s| (i, s))) {
+        match panel
+            .selected
+            .and_then(|i| inventory.slots[i].map(|s| (i, s)))
+        {
             None => toast.show("Select a stack first"),
             Some((_, stack)) if stack.qty < 2 => toast.show("Nothing to split"),
             Some((i, stack)) => match inventory.slots.iter().position(|s| s.is_none()) {
@@ -530,7 +539,7 @@ pub fn refresh_ui(
                     stack.kind.name(),
                     stack.qty
                 ),
-                None => "Tap a slot to select it, tap another to move/swap.".to_string(),
+                None => "Select a slot, then select another to move or swap.".to_string(),
             },
         };
         if text.0 != wanted {

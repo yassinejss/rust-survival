@@ -186,15 +186,17 @@ fn overlay(
 
 #[allow(clippy::type_complexity)]
 fn settings_buttons(
-    mut buttons: Query<
-        (&Interaction, &SettingId, &mut BackgroundColor),
-        Changed<Interaction>,
-    >,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut buttons: Query<(&Interaction, &SettingId, &mut BackgroundColor), Changed<Interaction>>,
     mut settings: ResMut<GameSettings>,
     mut open: ResMut<SettingsOpen>,
     mut texts: Query<(&mut Text, &SettingText)>,
 ) {
     if !open.0 {
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        open.0 = false;
         return;
     }
     for (interaction, id, mut background) in &mut buttons {
@@ -209,9 +211,7 @@ fn settings_buttons(
                     SettingId::Chunks => settings.cycle_view_distance(),
                     SettingId::Fps => settings.cycle_fps_limit(),
                     SettingId::Shadows => settings.shadows = !settings.shadows,
-                    SettingId::Adaptive => {
-                        settings.adaptive_quality = !settings.adaptive_quality
-                    }
+                    SettingId::Adaptive => settings.adaptive_quality = !settings.adaptive_quality,
                     SettingId::Sensitivity => settings.cycle_sensitivity(),
                     SettingId::Back => open.0 = false,
                 }

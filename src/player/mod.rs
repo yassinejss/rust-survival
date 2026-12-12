@@ -5,8 +5,8 @@ pub mod input;
 
 use bevy::prelude::*;
 
-use crate::game::sky_color;
 use crate::building::{self, Structures};
+use crate::game::sky_color;
 use crate::settings::GameSettings;
 use crate::state::AppState;
 use crate::survival::Vitals;
@@ -161,7 +161,11 @@ fn player_movement(
         speed *= 0.6;
     }
     let wish = (right * axis.x + forward * axis.y) * speed;
-    let accel = if p.grounded || swimming_now { 14.0 } else { 3.0 };
+    let accel = if p.grounded || swimming_now {
+        14.0
+    } else {
+        3.0
+    };
     let t = (accel * dt).min(1.0);
     p.velocity.x += (wish.x - p.velocity.x) * t;
     p.velocity.z += (wish.z - p.velocity.z) * t;

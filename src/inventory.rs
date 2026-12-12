@@ -107,7 +107,10 @@ impl Inventory {
     }
 
     pub fn can_craft(&self, recipe: &Recipe) -> bool {
-        recipe.cost.iter().all(|(kind, qty)| self.count(*kind) >= *qty)
+        recipe
+            .cost
+            .iter()
+            .all(|(kind, qty)| self.count(*kind) >= *qty)
     }
 
     /// Checks resources and free space, then deducts the cost and adds the output.

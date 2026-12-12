@@ -295,7 +295,10 @@ pub fn compute_placement(
                     continue;
                 }
                 let (min, max) = s.extents();
-                if tx + half.x > min.x && tx - half.x < max.x && tz + half.z > min.y && tz - half.z < max.y
+                if tx + half.x > min.x
+                    && tx - half.x < max.x
+                    && tz + half.z > min.y
+                    && tz - half.z < max.y
                 {
                     valid = false;
                     reason = "Blocked";
@@ -479,7 +482,11 @@ fn update_preview(
     let facing = Vec3::new(-p.yaw.sin(), 0.0, -p.yaw.cos());
     let placement = compute_placement(kind, p.feet, facing, &structures);
     *tf = structure_transform(kind, placement.base, placement.quarter, false);
-    let wanted = if placement.valid { &assets.ok } else { &assets.bad };
+    let wanted = if placement.valid {
+        &assets.ok
+    } else {
+        &assets.bad
+    };
     if mat.0 != *wanted {
         mat.0 = wanted.clone();
     }

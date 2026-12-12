@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+
+APPDIR="${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
+export RUST_SURVIVAL_ASSET_ROOT="$APPDIR/usr/share/rust-survival/assets"
+
+exec "$APPDIR/usr/bin/rust_survival" "$@"

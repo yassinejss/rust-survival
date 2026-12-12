@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Rust Survival
+Comment=Open-world survival game
+Exec=AppRun
+Icon=rust-survival
+Terminal=false
+Categories=Game;ActionGame;

@@ -1,12 +1,13 @@
+use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
+#[cfg(target_os = "android")]
 use bevy::render::{
+    batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
     RenderApp,
-    RenderPlugin,
+};
+use bevy::render::{
     settings::{Backends, WgpuSettings},
-    batching::gpu_preprocessing::{
-        GpuPreprocessingMode,
-        GpuPreprocessingSupport,
-    },
+    RenderPlugin,
 };
 
 use crate::building::BuildingPlugin;
@@ -16,9 +17,9 @@ use crate::inventory::InventoryPlugin;
 use crate::menu::MenuPlugin;
 use crate::perf::PerfPlugin;
 use crate::player::PlayerPlugin;
+use crate::save::SavePlugin;
 use crate::settings::SettingsPlugin;
 use crate::settings_menu::SettingsMenuPlugin;
-use crate::save::SavePlugin;
 use crate::state::StatePlugin;
 use crate::survival::SurvivalPlugin;
 use crate::ui::UiPlugin;
@@ -27,6 +28,32 @@ use crate::world::WorldPlugin;
 
 pub fn sky_color() -> Color {
     Color::srgb(0.60, 0.74, 0.90)
+}
+
+fn renderer_backends() -> Backends {
+    #[cfg(target_os = "android")]
+    {
+        Backends::GL
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Backends::VULKAN | Backends::GL
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "linux")))]
+    {
+        Backends::GL
+    }
+}
+
+fn asset_root() -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("RUST_SURVIVAL_ASSET_ROOT") {
+        return path.to_string_lossy().into_owned();
+    }
+
+    "assets".to_owned()
 }
 
 fn primary_window() -> Window {
@@ -42,7 +69,8 @@ fn primary_window() -> Window {
     {
         Window {
             title: "Rust Survival".into(),
-            resolution: (1280.0, 720.0).into(),
+            resolution: (1280.0_f32, 720.0_f32).into(),
+            resizable: true,
             ..default()
         }
     }
@@ -65,10 +93,14 @@ pub fn run() {
                 })
                 .set(RenderPlugin {
                     render_creation: WgpuSettings {
-                        backends: Some(Backends::GL),
+                        backends: Some(renderer_backends()),
                         ..default()
                     }
                     .into(),
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    file_path: asset_root(),
                     ..default()
                 }),
         )

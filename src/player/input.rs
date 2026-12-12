@@ -43,26 +43,45 @@ pub fn desktop_input(
     mut input: ResMut<PlayerInput>,
     panel: Res<crate::ui::panels::PanelState>,
     map: Res<crate::ui::maps::MapState>,
+    settings: Res<crate::settings_menu::SettingsOpen>,
+    buttons: Query<&Interaction, With<Button>>,
 ) {
     let Ok(mut window) = windows.single_mut() else {
         return;
     };
-    if panel.open {
-        return;
-    }
-    input.map |= keys.just_pressed(KeyCode::KeyM);
-    if map.open {
-        return;
-    }
-    if mouse.just_pressed(MouseButton::Left) {
-        window.cursor_options.grab_mode = CursorGrabMode::Confined;
-        window.cursor_options.visible = false;
-    }
-    if keys.just_pressed(KeyCode::Escape) {
+
+    let modal_open = panel.open || map.open || settings.0;
+    if keys.just_pressed(KeyCode::Escape) || modal_open {
         window.cursor_options.grab_mode = CursorGrabMode::None;
         window.cursor_options.visible = true;
     }
-    if window.cursor_options.grab_mode != CursorGrabMode::None {
+
+    if modal_open {
+        return;
+    }
+
+    input.map |= keys.just_pressed(KeyCode::KeyM);
+
+    if mouse.just_pressed(MouseButton::Left) {
+        if window.cursor_options.grab_mode == CursorGrabMode::None {
+            let over_ui = buttons
+                .iter()
+                .any(|interaction| *interaction != Interaction::None);
+            if !over_ui {
+                window.cursor_options.grab_mode = CursorGrabMode::Locked;
+                window.cursor_options.visible = false;
+                return;
+            }
+        } else {
+            input.interact = true;
+        }
+    }
+    if mouse.just_pressed(MouseButton::Right)
+        && window.cursor_options.grab_mode == CursorGrabMode::Locked
+    {
+        input.place = true;
+    }
+    if window.cursor_options.grab_mode == CursorGrabMode::Locked {
         input.look_delta += motion.delta;
     }
 
